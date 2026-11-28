@@ -186,7 +186,7 @@ export function isQuestionAnswered(question: AskQuestion, draft: QuestionDraft |
 
 /** Questions obligatoires encore sans réponse. */
 export function missingRequired(payload: AskPayload, drafts: QuestionDrafts): string[] {
-  return payload.questions
+  return (payload.questions ?? [])
     .filter((question) => question.required && !isQuestionAnswered(question, drafts[question.id]))
     .map((question) => question.id);
 }
@@ -198,7 +198,7 @@ export function buildRespondCall(
   payload: AskPayload,
   drafts: QuestionDrafts,
 ): HttpCall {
-  const answers = payload.questions
+  const answers = (payload.questions ?? [])
     .map((question) => {
       const draft = drafts[question.id] ?? EMPTY_DRAFT;
       const valid = new Set(choiceOptions(question).map((option) => option.id));
@@ -285,7 +285,7 @@ export function reasonRequiredFor(payload: VerdictsPayload, verdict: VerdictValu
 /** Éléments encore à trancher (une soumission partielle laisse la carte ouverte). */
 export function pendingVerdictItems(payload: VerdictsPayload, result?: Interaction["result"]): VerdictItem[] {
   const done = new Set((result?.items ?? []).map((item) => item.id));
-  return payload.items.filter((item) => !done.has(item.id));
+  return (payload.items ?? []).filter((item) => !done.has(item.id));
 }
 
 export interface VerdictDraft {
