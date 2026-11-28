@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   useHostLocation,
   useHostNavigation,
@@ -748,6 +748,32 @@ function VerdictsForm({
   );
 }
 
+// --- Carte : isolation d'un plantage de formulaire --------------------------
+
+interface CardBoundaryState {
+  error: Error | null;
+}
+
+/** Une carte cassée (payload inattendu) s'efface seule ; le reste de la page reste utilisable. */
+class CardBoundary extends Component<{ children: ReactNode }, CardBoundaryState> {
+  state: CardBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: unknown): CardBoundaryState {
+    return { error: error instanceof Error ? error : new Error(String(error)) };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="pq-card-error" role="alert">
+          Cette carte n'a pas pu s'afficher : {this.state.error.message}
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 // --- Carte -------------------------------------------------------------------
 
 interface CardProps {
@@ -1058,17 +1084,18 @@ export function QuestionsPage({ context }: PluginPageProps) {
           <GroupHeader group={group} count={group.cards.length} />
           <div className="pq-list">
             {group.cards.map((card) => (
-              <Card
-                key={card.id}
-                card={card}
-                interaction={details.byId[card.id] ?? null}
-                detailError={card.issue.id ? (details.errors[card.issue.id] ?? null) : "tâche inconnue"}
-                color={cardTone(card, group.color)}
-                now={now}
-                busy={Boolean(busy[card.id])}
-                onSnooze={(c, until) => void run(c, snoozeCall(companyId, c, until))}
-                onAnswered={onAnswered}
-              />
+              <CardBoundary key={card.id}>
+                <Card
+                  card={card}
+                  interaction={details.byId[card.id] ?? null}
+                  detailError={card.issue.id ? (details.errors[card.issue.id] ?? null) : "tâche inconnue"}
+                  color={cardTone(card, group.color)}
+                  now={now}
+                  busy={Boolean(busy[card.id])}
+                  onSnooze={(c, until) => void run(c, snoozeCall(companyId, c, until))}
+                  onAnswered={onAnswered}
+                />
+              </CardBoundary>
             ))}
           </div>
         </section>

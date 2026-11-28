@@ -106,6 +106,16 @@ describe("questions : état du formulaire", () => {
   });
 });
 
+describe("questions : carte sans `questions`", () => {
+  it("missingRequired ne plante pas et ne bloque rien", () => {
+    expect(missingRequired({ version: 1 } as AskPayload, {})).toEqual([]);
+  });
+
+  it("buildRespondCall envoie un tableau de réponses vide", () => {
+    expect(buildRespondCall(ISSUE, ID, { version: 1 } as AskPayload, {}).body).toEqual({ answers: [] });
+  });
+});
+
 describe("questions : corps de POST .../respond", () => {
   it("une réponse par question répondue, options sans l'option de texte libre, otherText rogné", () => {
     const drafts: QuestionDrafts = {
@@ -242,6 +252,10 @@ describe("verdicts : corps de POST .../verdicts", () => {
 
   it("n'affiche plus les éléments déjà tranchés", () => {
     expect(pendingVerdictItems(payload, { items: [{ id: "P02" }] }).map((i) => i.id)).toEqual(["P01", "P03"]);
+  });
+
+  it("pendingVerdictItems ne plante pas sur une carte sans `items`", () => {
+    expect(pendingVerdictItems({ prompt: "x" } as VerdictsPayload)).toEqual([]);
   });
 });
 
