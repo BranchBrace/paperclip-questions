@@ -34,38 +34,38 @@ import {
   type SortOrder,
   type SplitCards,
 } from "../questions.js";
+import type { DocumentTarget } from "../host-port.js";
+import type { Interaction } from "../answers.js";
 import {
-  acceptLabel,
-  allowsOther,
-  buildAcceptAction,
-  buildRejectAction,
-  buildRespondAction,
-  buildVerdictsAction,
-  checkboxSelectionError,
-  choiceOptions,
-  documentTarget,
-  initialCheckboxSelection,
-  initialDraft,
-  isTextQuestion,
-  missingRequired,
-  otherLabel,
-  pendingVerdictItems,
-  reasonRequiredFor,
-  rejectLabel,
-  rejectReasonMode,
-  toggleOption,
-  toggleOther,
+  buildQuestionAnswer,
+  createQuestionForm,
+  questionFormView,
+  selectOption,
+  setFreeText,
+  toggleFreeText,
+  type QuestionFormState,
+} from "../answer-forms/question-form.js";
+import {
+  buildAccept,
+  cancelReject,
+  confirmationFormView,
+  createConfirmationForm,
+  requestReject,
+  setReason as setConfirmationReason,
+  submitReject,
+  toggleCheckboxOption,
+  type ConfirmationFormState,
+} from "../answer-forms/confirmation-form.js";
+import {
+  approveAll,
+  buildVerdictsAnswer,
+  createVerdictsForm,
+  setReason as setVerdictReason,
+  setVerdict,
+  verdictsFormView,
   VERDICT_LABELS,
-  verdictChoices,
-  verdictProblems,
-  type AskPayload,
-  type ConfirmationPayload,
-  type Interaction,
-  type QuestionDrafts,
-  type VerdictDrafts,
-  type VerdictsPayload,
-  type VerdictValue,
-} from "../answers.js";
+  type VerdictsFormState,
+} from "../answer-forms/verdicts-form.js";
 import { hostPort } from "./host-port.js";
 import { projectIcon } from "./icons.js";
 import { Markdown } from "./markdown.js";
@@ -358,34 +358,21 @@ function QuestionForm({
   interaction: Interaction;
   onAnswered: (card: QuestionCard, message: string) => void;
 }) {
-  const payload = interaction.payload as AskPayload;
-  const questions = payload.questions ?? [];
-  const [drafts, setDrafts] = useState<QuestionDrafts>(() =>
-    Object.fromEntries(questions.map((q) => [q.id, initialDraft(q)])),
-  );
+  const [state, setState] = useState<QuestionFormState>(() => createQuestionForm(interaction));
   const { sending, error, submit } = useSubmit(card, onAnswered);
-  const missing = missingRequired(payload, drafts);
-  const total = questions.length;
-  const set = (id: string, update: (d: QuestionDrafts[string]) => QuestionDrafts[string]) =>
-    setDrafts((prev) => ({ ...prev, [id]: update(prev[id] ?? initialDraft(questions.find((q) => q.id === id)!)) }));
+  const view = questionFormView(state);
 
   return (
     <form
       className="pq-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (missing.length > 0 || sending) return;
-        void submit(
-          () => hostPort.sendAnswer(buildRespondAction(interaction.issueId, interaction.id, payload, drafts)),
-          "Réponse envoyée",
-        );
+        if (!view.canSubmit || sending) return;
+        void submit(() => hostPort.sendAnswer(buildQuestionAnswer(state)), "Réponse envoyée");
       }}
     >
-      {questions.map((question, index) => {
-        const draft = drafts[question.id] ?? initialDraft(question);
+      {view.questions.map((question) => {
         const name = `pq-${interaction.id}-${question.id}`;
-        const multi = question.selectionMode === "multi";
-        const textOnly = isTextQuestion(question);
         return (
           <div
             className="pq-q"
@@ -395,8 +382,10 @@ function QuestionForm({
             data-question-id={question.id}
           >
             <div className="pq-q-head">
-              <span className="pq-eyebrow">{total > 1 ? `Question ${index + 1} / ${total}` : "Question"}</span>
-              {!textOnly ? <span className="pq-chip">{multi ? "Plusieurs choix possibles" : "Un seul choix"}</span> : null}
+              <span className="pq-eyebrow">{question.position}</span>
+              {!question.textOnly ? (
+                <span className="pq-chip">{question.multi ? "Plusieurs choix possibles" : "Un seul choix"}</span>
+              ) : null}
               <span className={question.required ? "pq-chip pq-chip-req" : "pq-chip"}>
                 {question.required ? "Obligatoire" : "Facultative"}
               </span>
@@ -405,62 +394,59 @@ function QuestionForm({
               <Markdown source={question.prompt} className="pq-prompt" />
             </div>
             <Markdown source={question.helpText} className="pq-help" />
-            {textOnly ? (
+            {question.textOnly ? (
               <textarea
                 className="pq-textarea"
                 aria-label={`Réponse à : ${question.prompt}`}
                 placeholder="Ta réponse"
-                value={draft.otherText}
+                value={question.other?.text ?? ""}
                 onChange={(e) => {
                   const value = e.target.value;
-                  set(question.id, (d) => ({ ...d, otherOpen: true, otherText: value }));
+                  setState((s) => setFreeText(s, question.id, value));
                 }}
               />
             ) : (
-              <div className="pq-options" role={multi ? "group" : "radiogroup"}>
-                {choiceOptions(question).map((option) => {
-                  const on = draft.selected.includes(option.id);
-                  return (
-                    <label className={on ? "pq-opt pq-opt-on" : "pq-opt"} key={option.id} data-option-id={option.id}>
-                      <input
-                        type={multi ? "checkbox" : "radio"}
-                        name={name}
-                        value={option.id}
-                        checked={on}
-                        onChange={() => set(question.id, (d) => toggleOption(question, d, option.id))}
-                      />
-                      <span className="pq-opt-text">
-                        <span className="pq-opt-label">{option.label}</span>
-                        {option.description ? <Markdown source={option.description} className="pq-opt-desc" /> : null}
-                      </span>
-                    </label>
-                  );
-                })}
-                {allowsOther(question) ? (
-                  <label className={draft.otherOpen ? "pq-opt pq-opt-on" : "pq-opt"} data-option-id="__other__">
+              <div className="pq-options" role={question.multi ? "group" : "radiogroup"}>
+                {question.options.map((option) => (
+                  <label className={option.selected ? "pq-opt pq-opt-on" : "pq-opt"} key={option.id} data-option-id={option.id}>
                     <input
-                      type={multi ? "checkbox" : "radio"}
+                      type={question.multi ? "checkbox" : "radio"}
                       name={name}
-                      value="__other__"
-                      checked={draft.otherOpen}
-                      onChange={() => set(question.id, (d) => toggleOther(question, d))}
+                      value={option.id}
+                      checked={option.selected}
+                      onChange={() => setState((s) => selectOption(s, question.id, option.id))}
                     />
                     <span className="pq-opt-text">
-                      <span className="pq-opt-label">{otherLabel(question)}</span>
+                      <span className="pq-opt-label">{option.label}</span>
+                      {option.description ? <Markdown source={option.description} className="pq-opt-desc" /> : null}
+                    </span>
+                  </label>
+                ))}
+                {question.other ? (
+                  <label className={question.other.open ? "pq-opt pq-opt-on" : "pq-opt"} data-option-id="__other__">
+                    <input
+                      type={question.multi ? "checkbox" : "radio"}
+                      name={name}
+                      value="__other__"
+                      checked={question.other.open}
+                      onChange={() => setState((s) => toggleFreeText(s, question.id))}
+                    />
+                    <span className="pq-opt-text">
+                      <span className="pq-opt-label">{question.other.label}</span>
                       <span className="pq-opt-desc">Réponse libre</span>
                     </span>
                   </label>
                 ) : null}
-                {draft.otherOpen ? (
+                {question.other?.open ? (
                   <textarea
                     className="pq-textarea"
                     aria-label={`Réponse libre à : ${question.prompt}`}
                     placeholder="Écris ta réponse"
                     autoFocus
-                    value={draft.otherText}
+                    value={question.other.text}
                     onChange={(e) => {
                       const value = e.target.value;
-                      set(question.id, (d) => ({ ...d, otherText: value }));
+                      setState((s) => setFreeText(s, question.id, value));
                     }}
                   />
                 ) : null}
@@ -471,14 +457,10 @@ function QuestionForm({
       })}
       <CardError message={error} />
       <div className="pq-submit">
-        <span className="pq-hint">
-          {missing.length > 0
-            ? `Encore ${missing.length} question${missing.length > 1 ? "s" : ""} obligatoire${missing.length > 1 ? "s" : ""} sans réponse`
-            : "Prêt à envoyer"}
-        </span>
-        <button type="submit" className="pq-btn pq-btn-primary" disabled={missing.length > 0 || sending}>
+        <span className="pq-hint">{view.hint}</span>
+        <button type="submit" className="pq-btn pq-btn-primary" disabled={!view.canSubmit || sending}>
           <Send size={14} aria-hidden="true" />
-          {sending ? "Envoi…" : payload.submitLabel?.trim() || "Envoyer mes réponses"}
+          {sending ? "Envoi…" : view.submitLabel}
         </button>
       </div>
     </form>
@@ -487,8 +469,7 @@ function QuestionForm({
 
 // --- Confirmations -----------------------------------------------------------
 
-function TargetDocument({ interaction, payload }: { interaction: Interaction; payload: { target?: ConfirmationPayload["target"] } }) {
-  const target = documentTarget(interaction.issueId, payload.target);
+function TargetDocument({ target, label }: { target: DocumentTarget | null; label: string }) {
   const targetKey = target ? `${target.issueId}:${target.key}` : null;
   const [doc, setDoc] = useState<{ title: string | null; body: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -502,11 +483,10 @@ function TargetDocument({ interaction, payload }: { interaction: Interaction; pa
     return () => controller.abort();
   }, [open, targetKey, doc]);
   if (!target) return null;
-  const key = payload.target?.key ?? "document";
   return (
     <details className="pq-doc" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
       <summary>
-        <FileText size={14} aria-hidden="true" /> Lire le document « {payload.target?.label ?? key} »
+        <FileText size={14} aria-hidden="true" /> Lire le document « {label} »
       </summary>
       {error ? <div className="pq-card-error">{error}</div> : null}
       {!doc && !error ? <div className="pq-age">Chargement…</div> : null}
@@ -528,76 +508,62 @@ function ConfirmationForm({
   interaction: Interaction;
   onAnswered: (card: QuestionCard, message: string) => void;
 }) {
-  const payload = interaction.payload as ConfirmationPayload;
-  const [selected, setSelected] = useState<string[]>(() => initialCheckboxSelection(payload));
-  const [rejecting, setRejecting] = useState(false);
-  const [reason, setReason] = useState("");
+  const [state, setState] = useState<ConfirmationFormState>(() => createConfirmationForm(interaction));
   const { sending, error, submit } = useSubmit(card, onAnswered);
-  const reasonMode = rejectReasonMode(payload);
-  const selectionError = checkboxSelectionError(payload, selected);
-  const reasonMissing = reasonMode === "required" && !reason.trim();
+  const view = confirmationFormView(state);
+
+  const doReject = (next: ConfirmationFormState) =>
+    void submit(() => hostPort.sendAnswer(submitReject(next)), "Refus envoyé");
 
   return (
     <div className="pq-form">
       <div className="pq-q">
-        <Markdown source={payload.prompt} className="pq-prompt" />
-        <Markdown source={payload.detailsMarkdown} />
+        <Markdown source={state.payload.prompt} className="pq-prompt" />
+        <Markdown source={view.detailsMarkdown} />
       </div>
-      <TargetDocument interaction={interaction} payload={payload} />
-      {payload.options?.length ? (
+      <TargetDocument target={view.target} label={view.targetLabel} />
+      {view.options.length > 0 ? (
         <div className="pq-options" role="group" aria-label="Options à confirmer">
-          {payload.options.map((option) => {
-            const on = selected.includes(option.id);
-            return (
-              <label className={on ? "pq-opt pq-opt-on" : "pq-opt"} key={option.id}>
-                <input
-                  type="checkbox"
-                  checked={on}
-                  onChange={() =>
-                    setSelected((prev) => (on ? prev.filter((id) => id !== option.id) : [...prev, option.id]))
-                  }
-                />
-                <span>
-                  <span className="pq-opt-label">{option.label}</span>
-                  {option.description ? <span className="pq-opt-desc">{option.description}</span> : null}
-                </span>
-              </label>
-            );
-          })}
+          {view.options.map((option) => (
+            <label className={option.selected ? "pq-opt pq-opt-on" : "pq-opt"} key={option.id}>
+              <input type="checkbox" checked={option.selected} onChange={() => setState((s) => toggleCheckboxOption(s, option.id))} />
+              <span>
+                <span className="pq-opt-label">{option.label}</span>
+                {option.description ? <span className="pq-opt-desc">{option.description}</span> : null}
+              </span>
+            </label>
+          ))}
         </div>
       ) : null}
       <CardError message={error} />
-      {rejecting && reasonMode !== "none" ? (
+      {view.rejecting ? (
         <div>
           <label className="pq-field-label" htmlFor={`pq-reason-${interaction.id}`}>
-            {payload.rejectReasonLabel?.trim() || "Raison du refus"}
-            {reasonMode === "required" ? " (obligatoire)" : " (facultative)"}
+            {view.reasonLabel}
           </label>
           <textarea
             id={`pq-reason-${interaction.id}`}
             className="pq-textarea"
-            placeholder={payload.declineReasonPlaceholder?.trim() || "Explique ce qui doit changer"}
+            placeholder={view.reasonPlaceholder}
             autoFocus
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
+            value={view.reason}
+            onChange={(e) => {
+              const value = e.target.value;
+              setState((s) => setConfirmationReason(s, value));
+            }}
           />
           <div className="pq-submit" style={{ marginTop: 8 }}>
-            <button type="button" className="pq-btn pq-btn-ghost" disabled={sending} onClick={() => setRejecting(false)}>
+            <button type="button" className="pq-btn pq-btn-ghost" disabled={sending} onClick={() => setState((s) => cancelReject(s))}>
               Annuler
             </button>
             <button
               type="button"
               className="pq-btn pq-btn-danger"
-              disabled={sending || reasonMissing}
-              onClick={() =>
-                void submit(
-                  () => hostPort.sendAnswer(buildRejectAction(interaction.issueId, interaction.id, reason)),
-                  "Refus envoyé",
-                )
-              }
+              disabled={sending || !view.canSubmitReject}
+              onClick={() => doReject(state)}
             >
               <X size={14} aria-hidden="true" />
-              {sending ? "Envoi…" : `Envoyer : ${rejectLabel(payload)}`}
+              {sending ? "Envoi…" : `Envoyer : ${view.rejectLabel}`}
             </button>
           </div>
         </div>
@@ -606,35 +572,27 @@ function ConfirmationForm({
           <button
             type="button"
             className="pq-btn pq-btn-primary"
-            disabled={sending || Boolean(selectionError)}
-            title={selectionError ?? undefined}
-            onClick={() =>
-              void submit(
-                () => hostPort.sendAnswer(buildAcceptAction(interaction.issueId, interaction.id, payload, selected)),
-                "Confirmation envoyée",
-              )
-            }
+            disabled={sending || !view.canAccept}
+            title={view.selectionError ?? undefined}
+            onClick={() => void submit(() => hostPort.sendAnswer(buildAccept(state)), "Confirmation envoyée")}
           >
             <Check size={14} aria-hidden="true" />
-            {sending ? "Envoi…" : acceptLabel(payload)}
+            {sending ? "Envoi…" : view.acceptLabel}
           </button>
           <button
             type="button"
             className="pq-btn pq-btn-danger"
             disabled={sending}
             onClick={() => {
-              if (reasonMode === "none") {
-                void submit(
-                  () => hostPort.sendAnswer(buildRejectAction(interaction.issueId, interaction.id, "")),
-                  "Refus envoyé",
-                );
-              } else setRejecting(true);
+              const intent = requestReject(state);
+              if (intent.kind === "submit") void submit(() => hostPort.sendAnswer(intent.action), "Refus envoyé");
+              else setState(intent.state);
             }}
           >
             <X size={14} aria-hidden="true" />
-            {rejectLabel(payload)}
+            {view.rejectLabel}
           </button>
-          {selectionError ? <span className="pq-hint">{selectionError}</span> : null}
+          {view.selectionError ? <span className="pq-hint">{view.selectionError}</span> : null}
         </div>
       )}
     </div>
@@ -652,112 +610,82 @@ function VerdictsForm({
   interaction: Interaction;
   onAnswered: (card: QuestionCard, message: string) => void;
 }) {
-  const payload = interaction.payload as VerdictsPayload;
-  const items = pendingVerdictItems(payload, interaction.result);
-  const choices = verdictChoices(payload);
-  const [drafts, setDrafts] = useState<VerdictDrafts>({});
+  const [state, setState] = useState<VerdictsFormState>(() => createVerdictsForm(interaction));
   const { sending, error, submit } = useSubmit(card, onAnswered);
-  const { missing, needReason } = verdictProblems(payload, items, drafts);
-  const blocked = missing.length > 0 || needReason.length > 0;
-  const setVerdict = (id: string, verdict: VerdictValue) =>
-    setDrafts((prev) => ({ ...prev, [id]: { reason: prev[id]?.reason ?? "", verdict } }));
+  const view = verdictsFormView(state);
 
   return (
     <div className="pq-form">
       <div className="pq-q">
-        <Markdown source={payload.prompt} className="pq-prompt" />
-        <Markdown source={payload.detailsMarkdown} />
+        <Markdown source={state.payload.prompt} className="pq-prompt" />
+        <Markdown source={view.detailsMarkdown} />
       </div>
-      <TargetDocument interaction={interaction} payload={payload} />
-      {payload.allowBulkApprove !== false && items.length > 1 ? (
+      <TargetDocument target={view.target} label={view.targetLabel} />
+      {view.canBulkApprove ? (
         <div>
-          <button
-            type="button"
-            className="pq-btn"
-            disabled={sending}
-            onClick={() =>
-              setDrafts((prev) =>
-                Object.fromEntries(items.map((item) => [item.id, { reason: prev[item.id]?.reason ?? "", verdict: "approve" }])),
-              )
-            }
-          >
+          <button type="button" className="pq-btn" disabled={sending} onClick={() => setState((s) => approveAll(s))}>
             <CheckCheck size={14} aria-hidden="true" /> Tout approuver
           </button>
         </div>
       ) : null}
-      {items.map((item) => {
-        const draft = drafts[item.id];
-        const needsReason = reasonRequiredFor(payload, draft?.verdict);
-        return (
-          <div className="pq-item" key={item.id} data-item-id={item.id}>
-            <div className="pq-item-label">{item.label}</div>
-            {item.description ? <div className="pq-opt-desc">{item.description}</div> : null}
-            {item.previewMarkdown ? (
-              <div className="pq-preview">
-                <Markdown source={item.previewMarkdown} />
-              </div>
-            ) : null}
-            {item.href ? (
-              <a className="pq-link" href={item.href} target="_blank" rel="noreferrer noopener" style={{ fontSize: 12.5 }}>
-                <ExternalLink size={13} aria-hidden="true" /> Ouvrir la pièce
-              </a>
-            ) : null}
-            <div className="pq-seg" role="radiogroup" aria-label={`Verdict pour ${item.label}`}>
-              {choices.map((verdict) => {
-                const on = draft?.verdict === verdict;
-                return (
-                  <label key={verdict} className={on ? `on-${verdict}` : undefined} data-verdict={verdict}>
-                    <input
-                      type="radio"
-                      name={`pq-${interaction.id}-${item.id}`}
-                      value={verdict}
-                      checked={on}
-                      onChange={() => setVerdict(item.id, verdict)}
-                    />
-                    {VERDICT_LABELS[verdict]}
-                  </label>
-                );
-              })}
+      {view.items.map((item) => (
+        <div className="pq-item" key={item.id} data-item-id={item.id}>
+          <div className="pq-item-label">{item.label}</div>
+          {item.description ? <div className="pq-opt-desc">{item.description}</div> : null}
+          {item.previewMarkdown ? (
+            <div className="pq-preview">
+              <Markdown source={item.previewMarkdown} />
             </div>
-            {draft?.verdict ? (
-              <>
-                <label className="pq-field-label" htmlFor={`pq-vr-${interaction.id}-${item.id}`}>
-                  {payload.reasonLabel?.trim() || "Raison"} {needsReason ? "(obligatoire)" : "(facultative)"}
+          ) : null}
+          {item.href ? (
+            <a className="pq-link" href={item.href} target="_blank" rel="noreferrer noopener" style={{ fontSize: 12.5 }}>
+              <ExternalLink size={13} aria-hidden="true" /> Ouvrir la pièce
+            </a>
+          ) : null}
+          <div className="pq-seg" role="radiogroup" aria-label={`Verdict pour ${item.label}`}>
+            {view.choices.map((verdict) => {
+              const on = item.verdict === verdict;
+              return (
+                <label key={verdict} className={on ? `on-${verdict}` : undefined} data-verdict={verdict}>
+                  <input
+                    type="radio"
+                    name={`pq-${interaction.id}-${item.id}`}
+                    value={verdict}
+                    checked={on}
+                    onChange={() => setState((s) => setVerdict(s, item.id, verdict))}
+                  />
+                  {VERDICT_LABELS[verdict]}
                 </label>
-                <textarea
-                  id={`pq-vr-${interaction.id}-${item.id}`}
-                  className="pq-textarea"
-                  style={{ minHeight: 56 }}
-                  value={draft.reason}
-                  onChange={(e) => {
-                    const value = e.target.value;
-                    setDrafts((prev) => ({ ...prev, [item.id]: { ...prev[item.id], reason: value } }));
-                  }}
-                />
-              </>
-            ) : null}
+              );
+            })}
           </div>
-        );
-      })}
+          {item.verdict ? (
+            <>
+              <label className="pq-field-label" htmlFor={`pq-vr-${interaction.id}-${item.id}`}>
+                {item.reasonLabel}
+              </label>
+              <textarea
+                id={`pq-vr-${interaction.id}-${item.id}`}
+                className="pq-textarea"
+                style={{ minHeight: 56 }}
+                value={item.reason}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setState((s) => setVerdictReason(s, item.id, value));
+                }}
+              />
+            </>
+          ) : null}
+        </div>
+      ))}
       <CardError message={error} />
       <div className="pq-submit">
-        <span className="pq-hint">
-          {missing.length > 0
-            ? `${missing.length} élément${missing.length > 1 ? "s" : ""} sans verdict`
-            : needReason.length > 0
-              ? `Raison manquante pour ${needReason.length} élément${needReason.length > 1 ? "s" : ""}`
-              : "Prêt à envoyer"}
-        </span>
+        <span className="pq-hint">{view.hint}</span>
         <button
           type="button"
           className="pq-btn pq-btn-primary"
-          disabled={blocked || sending}
-          onClick={() =>
-            void submit(
-              () => hostPort.sendAnswer(buildVerdictsAction(interaction.issueId, interaction.id, items, drafts)),
-              "Verdicts envoyés",
-            )
-          }
+          disabled={!view.canSubmit || sending}
+          onClick={() => void submit(() => hostPort.sendAnswer(buildVerdictsAnswer(state)), "Verdicts envoyés")}
         >
           <Send size={14} aria-hidden="true" />
           {sending ? "Envoi…" : "Envoyer les verdicts"}
