@@ -1,11 +1,12 @@
 import type { PaperclipPluginManifestV1 } from "@paperclipai/plugin-sdk";
+import pkg from "../package.json" with { type: "json" };
 
 export const PAGE_ROUTE = "questions";
 
 const manifest: PaperclipPluginManifestV1 = {
   id: "branchbrace.paperclip-questions",
   apiVersion: 1,
-  version: "0.4.0",
+  version: pkg.version,
   displayName: "Questions",
   description:
     "Page Questions : uniquement les cartes destinées à l'humain (questions, confirmations, verdicts), groupées par projet, réponse en ligne sans ouvrir la tâche, et mise en pause.",
