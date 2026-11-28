@@ -7,7 +7,7 @@
  * (schémas de @paperclipai/shared, validators/issue.js).
  */
 
-import type { HttpCall } from "./questions.js";
+import type { AnswerAction, DocumentTarget } from "./host-port.js";
 
 // --- Forme des interactions -----------------------------------------------
 
@@ -103,14 +103,6 @@ export interface Interaction {
   result?: { items?: Array<{ id: string }> } | null;
 }
 
-export function interactionsPath(issueId: string): string {
-  return `/api/issues/${encodeURIComponent(issueId)}/interactions`;
-}
-
-function actionPath(issueId: string, interactionId: string, action: string): string {
-  return `${interactionsPath(issueId)}/${encodeURIComponent(interactionId)}/${action}`;
-}
-
 function clean(text: string | null | undefined): string {
   return (text ?? "").trim();
 }
@@ -191,14 +183,12 @@ export function missingRequired(payload: AskPayload, drafts: QuestionDrafts): st
     .map((question) => question.id);
 }
 
-/** Corps de `POST .../respond` : { answers: [{ questionId, optionIds, otherText? }] }. */
-export function buildRespondCall(
-  issueId: string,
-  interactionId: string,
+/** Réponses à envoyer : une par question répondue, dédoublonnées, filtrées sur les options valides. */
+export function buildRespondAnswers(
   payload: AskPayload,
   drafts: QuestionDrafts,
-): HttpCall {
-  const answers = (payload.questions ?? [])
+): Array<{ questionId: string; optionIds: string[]; otherText?: string }> {
+  return (payload.questions ?? [])
     .map((question) => {
       const draft = drafts[question.id] ?? EMPTY_DRAFT;
       const valid = new Set(choiceOptions(question).map((option) => option.id));
@@ -208,7 +198,15 @@ export function buildRespondCall(
       return { questionId: question.id, optionIds, ...(otherText ? { otherText } : {}) };
     })
     .filter((answer): answer is { questionId: string; optionIds: string[]; otherText?: string } => answer !== null);
-  return { method: "POST", path: actionPath(issueId, interactionId, "respond"), body: { answers } };
+}
+
+export function buildRespondAction(
+  issueId: string,
+  interactionId: string,
+  payload: AskPayload,
+  drafts: QuestionDrafts,
+): Extract<AnswerAction, { kind: "respond" }> {
+  return { kind: "respond", issueId, interactionId, answers: buildRespondAnswers(payload, drafts) };
 }
 
 // --- Confirmations ---------------------------------------------------------
@@ -241,28 +239,30 @@ export function checkboxSelectionError(payload: ConfirmationPayload, selected: s
   return null;
 }
 
-/** Corps de `POST .../accept` ; `selectedOptionIds` seulement pour une confirmation à cases. */
-export function buildAcceptCall(
+/** `selectedOptionIds` filtrés et dédoublonnés ; absent si la confirmation n'a pas d'options à cases. */
+export function buildAcceptSelection(payload: ConfirmationPayload, selectedOptionIds?: string[]): string[] | undefined {
+  if (!payload.options?.length) return undefined;
+  const valid = new Set(payload.options.map((option) => option.id));
+  return [...new Set(selectedOptionIds ?? [])].filter((id) => valid.has(id));
+}
+
+export function buildAcceptAction(
   issueId: string,
   interactionId: string,
   payload: ConfirmationPayload,
   selectedOptionIds?: string[],
-): HttpCall {
-  const body: Record<string, unknown> = {};
-  if (payload.options?.length) {
-    const valid = new Set(payload.options.map((option) => option.id));
-    body.selectedOptionIds = [...new Set(selectedOptionIds ?? [])].filter((id) => valid.has(id));
-  }
-  return { method: "POST", path: actionPath(issueId, interactionId, "accept"), body };
+): Extract<AnswerAction, { kind: "accept" }> {
+  const selection = buildAcceptSelection(payload, selectedOptionIds);
+  return { kind: "accept", issueId, interactionId, ...(selection !== undefined ? { selectedOptionIds: selection } : {}) };
 }
 
-export function buildRejectCall(issueId: string, interactionId: string, reason: string): HttpCall {
+export function buildRejectAction(
+  issueId: string,
+  interactionId: string,
+  reason: string,
+): Extract<AnswerAction, { kind: "reject" }> {
   const text = clean(reason);
-  return {
-    method: "POST",
-    path: actionPath(issueId, interactionId, "reject"),
-    body: text ? { reason: text } : {},
-  };
+  return { kind: "reject", issueId, interactionId, ...(text ? { reason: text } : {}) };
 }
 
 // --- Verdicts (request_item_verdicts) --------------------------------------
@@ -311,28 +311,33 @@ export function verdictProblems(
   return { missing, needReason };
 }
 
-/** Corps de `POST .../verdicts` : { verdicts: [{ id, verdict, reason? }] }. */
-export function buildVerdictsCall(
-  issueId: string,
-  interactionId: string,
+/** Corps du verdict final : { id, verdict, reason? } pour chaque élément tranché. */
+export function buildVerdictsList(
   items: VerdictItem[],
   drafts: VerdictDrafts,
-): HttpCall {
-  const verdicts = items
+): Array<{ id: string; verdict: VerdictValue; reason?: string }> {
+  return items
     .filter((item) => drafts[item.id]?.verdict)
     .map((item) => {
       const draft = drafts[item.id];
       const reason = clean(draft.reason);
       return { id: item.id, verdict: draft.verdict as VerdictValue, ...(reason ? { reason } : {}) };
     });
-  return { method: "POST", path: actionPath(issueId, interactionId, "verdicts"), body: { verdicts } };
+}
+
+export function buildVerdictsAction(
+  issueId: string,
+  interactionId: string,
+  items: VerdictItem[],
+  drafts: VerdictDrafts,
+): Extract<AnswerAction, { kind: "verdicts" }> {
+  return { kind: "verdicts", issueId, interactionId, verdicts: buildVerdictsList(items, drafts) };
 }
 
 // --- Document cible --------------------------------------------------------
 
-/** Chemin du document de tâche visé par une confirmation (ex. le plan), sinon null. */
-export function targetDocumentPath(issueId: string, target: ConfirmationTarget | null | undefined): string | null {
+/** Cible document d'une confirmation (ex. le plan), si elle en vise une, sinon null. */
+export function documentTarget(issueId: string, target: ConfirmationTarget | null | undefined): DocumentTarget | null {
   if (!target || target.type !== "issue_document" || !target.key) return null;
-  const owner = target.issueId ?? issueId;
-  return `/api/issues/${encodeURIComponent(owner)}/documents/${encodeURIComponent(target.key)}`;
+  return { issueId: target.issueId ?? issueId, key: target.key };
 }

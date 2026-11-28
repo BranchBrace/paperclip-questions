@@ -1,23 +1,19 @@
 import { describe, expect, it } from "vitest";
 import manifest from "../src/manifest.js";
 import {
-  attentionPath,
   cardExcerpt,
   collectCards,
   groupByProject,
   isSnoozable,
   NO_PROJECT_LABEL,
-  snoozeCall,
   snoozePresets,
   SNOOZABLE_TYPES,
   toCard,
-  wakeCall,
   formatAge,
   type AttentionItem,
 } from "../src/questions.js";
 
 const NOW = Date.parse("2026-11-24T18:00:00.000Z");
-const COMPANY = "company-1";
 
 const harness = { id: "p-harness", name: "harness-link", urlKey: "harness-link", color: "#06b6d4", icon: "puzzle" };
 const linkedin = { id: "p-linkedin", name: "LinkedIn", urlKey: "linkedin", color: "#ec4899", icon: "mail" };
@@ -132,7 +128,7 @@ describe("pause", () => {
     expect(active.map((c) => c.id)).toEqual(["past"]);
   });
 
-  it("reconnaît aussi une pause posée par l'ancienne Inbox, et un réveil la supprime", () => {
+  it("reconnaît une pause posée par l'ancienne Inbox, avec de quoi la réveiller", () => {
     const card = toCard(
       interaction("old", "request_confirmation", {
         dismissal: { kind: "snooze", isActive: true, snoozedUntil: "2026-11-30T08:00:00.000Z" },
@@ -140,10 +136,7 @@ describe("pause", () => {
       NOW,
     )!;
     expect(card.snoozeSource).toBe("inbox");
-    expect(wakeCall(COMPANY, card)).toEqual({
-      method: "DELETE",
-      path: "/api/companies/company-1/inbox-dismissals/attention%3Ainteraction%3Aold",
-    });
+    expect(card.dismissalKey).toBe("attention:interaction:old");
   });
 
   it("une pause expirée de l'ancienne Inbox laisse la carte active", () => {
@@ -154,21 +147,6 @@ describe("pause", () => {
       NOW,
     )!;
     expect(card.snoozedUntil).toBeNull();
-  });
-
-  it("construit les appels decision-triage", () => {
-    const card = toCard(interaction("q1", "ask_user_questions"), NOW)!;
-    const until = new Date("2026-11-25T08:00:00.000Z");
-    expect(snoozeCall(COMPANY, card, until)).toEqual({
-      method: "PUT",
-      path: "/api/companies/company-1/decision-triage/issue_thread_interaction/q1",
-      body: { snoozedUntil: "2026-11-25T08:00:00.000Z" },
-    });
-    expect(wakeCall(COMPANY, { ...card, snoozeSource: "triage" })).toEqual({
-      method: "PUT",
-      path: "/api/companies/company-1/decision-triage/issue_thread_interaction/q1",
-      body: { snoozedUntil: null },
-    });
   });
 
   it("tous les types de carte affichés se mettent en pause", () => {
@@ -249,9 +227,5 @@ describe("formats", () => {
     expect(formatAge("2026-11-24T17:30:00Z", NOW)).toBe("il y a 30 min");
     expect(formatAge("2026-11-24T15:00:00Z", NOW)).toBe("il y a 3 h");
     expect(formatAge("2026-11-21T18:00:00Z", NOW)).toBe("il y a 3 j");
-  });
-
-  it("chemin /attention avec les cartes en pause", () => {
-    expect(attentionPath(COMPANY)).toBe("/api/companies/company-1/attention?all=true&includeDismissed=true");
   });
 });
