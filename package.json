@@ -1,0 +1,54 @@
+{
+  "name": "@branchbrace/paperclip-questions",
+  "version": "0.4.0",
+  "type": "module",
+  "description": "Paperclip plugin: a Questions page listing only the cards waiting for the human, grouped by project, answered inline, snoozable.",
+  "author": "BranchBrace",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BranchBrace/paperclip-questions.git"
+  },
+  "homepage": "https://github.com/BranchBrace/paperclip-questions#readme",
+  "bugs": {
+    "url": "https://github.com/BranchBrace/paperclip-questions/issues"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node ./esbuild.config.mjs",
+    "dev": "node ./esbuild.config.mjs --watch",
+    "test": "vitest run --config ./vitest.config.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "paperclipPlugin": {
+    "manifest": "./dist/manifest.js",
+    "worker": "./dist/worker.js",
+    "ui": "./dist/ui/"
+  },
+  "keywords": [
+    "paperclip",
+    "plugin",
+    "ui"
+  ],
+  "dependencies": {},
+  "devDependencies": {
+    "@paperclipai/plugin-sdk": "2026.1117.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.8",
+    "esbuild": "^0.27.3",
+    "lucide-react": "^0.555.0",
+    "typescript": "^5.7.3",
+    "vitest": "^3.2.4"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  }
+}
