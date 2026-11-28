@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   allowsOther,
-  buildAcceptCall,
-  buildRejectCall,
-  buildRespondCall,
-  buildVerdictsCall,
+  buildAcceptAction,
+  buildRejectAction,
+  buildRespondAction,
+  buildVerdictsAction,
   checkboxSelectionError,
+  documentTarget,
   initialDraft,
   isTextQuestion,
   missingRequired,
@@ -13,7 +14,6 @@ import {
   pendingVerdictItems,
   reasonRequiredFor,
   rejectReasonMode,
-  targetDocumentPath,
   toggleOption,
   toggleOther,
   verdictChoices,
@@ -111,46 +111,43 @@ describe("questions : carte sans `questions`", () => {
     expect(missingRequired({ version: 1 } as AskPayload, {})).toEqual([]);
   });
 
-  it("buildRespondCall envoie un tableau de réponses vide", () => {
-    expect(buildRespondCall(ISSUE, ID, { version: 1 } as AskPayload, {}).body).toEqual({ answers: [] });
+  it("buildRespondAction envoie un tableau de réponses vide", () => {
+    expect(buildRespondAction(ISSUE, ID, { version: 1 } as AskPayload, {}).answers).toEqual([]);
   });
 });
 
-describe("questions : corps de POST .../respond", () => {
+describe("questions : réponses à envoyer", () => {
   it("une réponse par question répondue, options sans l'option de texte libre, otherText rogné", () => {
     const drafts: QuestionDrafts = {
       plan: { selected: [], otherOpen: true, otherText: "  Plan Team l'an prochain  " },
       canaux: { selected: ["mail", "sms", "mail", "inconnue"], otherOpen: false, otherText: "ignoré" },
     };
-    expect(buildRespondCall(ISSUE, ID, ask, drafts)).toEqual({
-      method: "POST",
-      path: "/api/issues/issue-1/interactions/inter-1/respond",
-      body: {
-        answers: [
-          { questionId: "plan", optionIds: [], otherText: "Plan Team l'an prochain" },
-          { questionId: "canaux", optionIds: ["mail", "sms"] },
-        ],
-      },
+    expect(buildRespondAction(ISSUE, ID, ask, drafts)).toEqual({
+      kind: "respond",
+      issueId: ISSUE,
+      interactionId: ID,
+      answers: [
+        { questionId: "plan", optionIds: [], otherText: "Plan Team l'an prochain" },
+        { questionId: "canaux", optionIds: ["mail", "sms"] },
+      ],
     });
   });
 
   it("omet une question facultative sans réponse", () => {
     const drafts: QuestionDrafts = { plan: { selected: ["team"], otherOpen: false, otherText: "" } };
-    expect(buildRespondCall(ISSUE, ID, ask, drafts).body).toEqual({
-      answers: [{ questionId: "plan", optionIds: ["team"] }],
-    });
+    expect(buildRespondAction(ISSUE, ID, ask, drafts).answers).toEqual([{ questionId: "plan", optionIds: ["team"] }]);
   });
 
   it("question purement textuelle : optionIds vide et texte", () => {
     const payload: AskPayload = { questions: [textOnly] };
     const drafts: QuestionDrafts = { url: { selected: [], otherOpen: true, otherText: "https://sso/realms/x" } };
-    expect(buildRespondCall(ISSUE, ID, payload, drafts).body).toEqual({
-      answers: [{ questionId: "url", optionIds: [], otherText: "https://sso/realms/x" }],
-    });
+    expect(buildRespondAction(ISSUE, ID, payload, drafts).answers).toEqual([
+      { questionId: "url", optionIds: [], otherText: "https://sso/realms/x" },
+    ]);
   });
 });
 
-describe("confirmations : corps de accept / reject", () => {
+describe("confirmations : action accept / reject", () => {
   const confirm: ConfirmationPayload = {
     prompt: "Publier ?",
     acceptLabel: "Oui, publie",
@@ -158,12 +155,8 @@ describe("confirmations : corps de accept / reject", () => {
     rejectRequiresReason: true,
   };
 
-  it("accept simple : corps vide", () => {
-    expect(buildAcceptCall(ISSUE, ID, confirm)).toEqual({
-      method: "POST",
-      path: "/api/issues/issue-1/interactions/inter-1/accept",
-      body: {},
-    });
+  it("accept simple : pas de sélection", () => {
+    expect(buildAcceptAction(ISSUE, ID, confirm)).toEqual({ kind: "accept", issueId: ISSUE, interactionId: ID });
   });
 
   it("accept à cases : selectedOptionIds filtrés et dédoublonnés", () => {
@@ -176,7 +169,7 @@ describe("confirmations : corps de accept / reject", () => {
       minSelected: 1,
       maxSelected: 1,
     };
-    expect(buildAcceptCall(ISSUE, ID, checkbox, ["p2", "p2", "zz"]).body).toEqual({ selectedOptionIds: ["p2"] });
+    expect(buildAcceptAction(ISSUE, ID, checkbox, ["p2", "p2", "zz"]).selectedOptionIds).toEqual(["p2"]);
     expect(checkboxSelectionError(checkbox, [])).toMatch(/au moins 1/);
     expect(checkboxSelectionError(checkbox, ["p1", "p2"])).toMatch(/au plus 1/);
     expect(checkboxSelectionError(checkbox, ["p1"])).toBeNull();
@@ -186,23 +179,25 @@ describe("confirmations : corps de accept / reject", () => {
     expect(rejectReasonMode(confirm)).toBe("required");
     expect(rejectReasonMode({ prompt: "x" })).toBe("optional");
     expect(rejectReasonMode({ prompt: "x", allowDeclineReason: false })).toBe("none");
-    expect(buildRejectCall(ISSUE, ID, "  pas maintenant ")).toEqual({
-      method: "POST",
-      path: "/api/issues/issue-1/interactions/inter-1/reject",
-      body: { reason: "pas maintenant" },
+    expect(buildRejectAction(ISSUE, ID, "  pas maintenant ")).toEqual({
+      kind: "reject",
+      issueId: ISSUE,
+      interactionId: ID,
+      reason: "pas maintenant",
     });
-    expect(buildRejectCall(ISSUE, ID, "  ").body).toEqual({});
+    expect(buildRejectAction(ISSUE, ID, "  ")).toEqual({ kind: "reject", issueId: ISSUE, interactionId: ID });
   });
 
   it("document cible d'une confirmation de plan", () => {
-    expect(targetDocumentPath(ISSUE, { type: "issue_document", key: "plan", revisionId: "r" })).toBe(
-      "/api/issues/issue-1/documents/plan",
-    );
-    expect(targetDocumentPath(ISSUE, { type: "custom", key: "k" })).toBeNull();
+    expect(documentTarget(ISSUE, { type: "issue_document", key: "plan", revisionId: "r" })).toEqual({
+      issueId: ISSUE,
+      key: "plan",
+    });
+    expect(documentTarget(ISSUE, { type: "custom", key: "k" })).toBeNull();
   });
 });
 
-describe("verdicts : corps de POST .../verdicts", () => {
+describe("verdicts : action verdicts", () => {
   const payload: VerdictsPayload = {
     prompt: "Verdict par post ?",
     items: [
@@ -232,21 +227,20 @@ describe("verdicts : corps de POST .../verdicts", () => {
   });
 
   it("construit { verdicts: [{ id, verdict, reason? }] }", () => {
-    const call = buildVerdictsCall(ISSUE, ID, payload.items, {
+    const action = buildVerdictsAction(ISSUE, ID, payload.items, {
       P01: { verdict: "approve", reason: "" },
       P02: { verdict: "reject", reason: " trop long " },
       P03: { verdict: "defer", reason: "après Noël" },
     });
-    expect(call).toEqual({
-      method: "POST",
-      path: "/api/issues/issue-1/interactions/inter-1/verdicts",
-      body: {
-        verdicts: [
-          { id: "P01", verdict: "approve" },
-          { id: "P02", verdict: "reject", reason: "trop long" },
-          { id: "P03", verdict: "defer", reason: "après Noël" },
-        ],
-      },
+    expect(action).toEqual({
+      kind: "verdicts",
+      issueId: ISSUE,
+      interactionId: ID,
+      verdicts: [
+        { id: "P01", verdict: "approve" },
+        { id: "P02", verdict: "reject", reason: "trop long" },
+        { id: "P03", verdict: "defer", reason: "après Noël" },
+      ],
     });
   });
 

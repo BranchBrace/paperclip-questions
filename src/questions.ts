@@ -303,42 +303,6 @@ export function snoozePresets(now: Date): SnoozePreset[] {
   ];
 }
 
-/** Requête HTTP à envoyer pour mettre en pause ou réveiller une carte. */
-export interface HttpCall {
-  method: "PUT" | "DELETE" | "POST";
-  path: string;
-  body?: unknown;
-}
-
-export function snoozeCall(companyId: string, card: Pick<QuestionCard, "sourceKind" | "id">, until: Date): HttpCall {
-  return {
-    method: "PUT",
-    path: `/api/companies/${encodeURIComponent(companyId)}/decision-triage/${encodeURIComponent(card.sourceKind)}/${encodeURIComponent(card.id)}`,
-    body: { snoozedUntil: until.toISOString() },
-  };
-}
-
-export function wakeCall(
-  companyId: string,
-  card: Pick<QuestionCard, "sourceKind" | "id" | "snoozeSource" | "dismissalKey">,
-): HttpCall {
-  if (card.snoozeSource === "inbox" && card.dismissalKey) {
-    return {
-      method: "DELETE",
-      path: `/api/companies/${encodeURIComponent(companyId)}/inbox-dismissals/${encodeURIComponent(card.dismissalKey)}`,
-    };
-  }
-  return {
-    method: "PUT",
-    path: `/api/companies/${encodeURIComponent(companyId)}/decision-triage/${encodeURIComponent(card.sourceKind)}/${encodeURIComponent(card.id)}`,
-    body: { snoozedUntil: null },
-  };
-}
-
-export function attentionPath(companyId: string): string {
-  return `/api/companies/${encodeURIComponent(companyId)}/attention?all=true&includeDismissed=true`;
-}
-
 // --- Formats --------------------------------------------------------------
 
 export function formatAge(iso: string, now: number): string {

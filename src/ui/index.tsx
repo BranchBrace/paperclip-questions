@@ -28,10 +28,7 @@ import {
   formatUntil,
   groupByProject,
   isSnoozable,
-  snoozeCall,
   snoozePresets,
-  wakeCall,
-  type HttpCall,
   type ProjectGroup,
   type QuestionCard,
   type SortOrder,
@@ -40,12 +37,13 @@ import {
 import {
   acceptLabel,
   allowsOther,
-  buildAcceptCall,
-  buildRejectCall,
-  buildRespondCall,
-  buildVerdictsCall,
+  buildAcceptAction,
+  buildRejectAction,
+  buildRespondAction,
+  buildVerdictsAction,
   checkboxSelectionError,
   choiceOptions,
+  documentTarget,
   initialCheckboxSelection,
   initialDraft,
   isTextQuestion,
@@ -55,7 +53,6 @@ import {
   reasonRequiredFor,
   rejectLabel,
   rejectReasonMode,
-  targetDocumentPath,
   toggleOption,
   toggleOther,
   VERDICT_LABELS,
@@ -69,7 +66,7 @@ import {
   type VerdictsPayload,
   type VerdictValue,
 } from "../answers.js";
-import { fetchAttention, fetchDocumentBody, fetchInteractions, hostRequest } from "./api.js";
+import { hostPort } from "./host-port.js";
 import { projectIcon } from "./icons.js";
 import { Markdown } from "./markdown.js";
 
@@ -99,9 +96,10 @@ function useCards(companyId: string | null, intervalMs: number): CardsState {
     if (!companyId) return;
     const controller = new AbortController();
     setLoading(true);
-    fetchAttention(companyId, controller.signal)
-      .then((res) => {
-        setData(collectCards(res.items ?? [], Date.now()));
+    hostPort
+      .listAttentionCards(companyId, controller.signal)
+      .then((items) => {
+        setData(collectCards(items, Date.now()));
         setError(null);
       })
       .catch((err: unknown) => {
@@ -147,7 +145,7 @@ function useInteractionDetails(cards: QuestionCard[]): DetailsState {
     const controller = new AbortController();
     Promise.all(
       issueIds.map((issueId) =>
-        fetchInteractions(issueId, controller.signal).then(
+        hostPort.readInteractions(issueId, controller.signal).then(
           (list) => ({ issueId, list, error: null as string | null }),
           (err: unknown) => ({ issueId, list: [] as Interaction[], error: err instanceof Error ? err.message : String(err) }),
         ),
@@ -320,17 +318,17 @@ function errorMessage(err: unknown): string {
 
 // --- Envoi d'une réponse ---------------------------------------------------
 
-type Submit = (call: HttpCall, doneMessage: string) => Promise<void>;
+type Submit = (action: () => Promise<void>, doneMessage: string) => Promise<void>;
 
-/** Envoie l'appel ; garde l'erreur sur la carte sans toucher à la saisie. */
+/** Envoie l'action ; garde l'erreur sur la carte sans toucher à la saisie. */
 function useSubmit(card: QuestionCard, onAnswered: (card: QuestionCard, message: string) => void) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const submit: Submit = async (call, doneMessage) => {
+  const submit: Submit = async (action, doneMessage) => {
     setSending(true);
     setError(null);
     try {
-      await hostRequest(call);
+      await action();
       onAnswered(card, doneMessage);
     } catch (err) {
       setError(errorMessage(err));
@@ -377,7 +375,10 @@ function QuestionForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (missing.length > 0 || sending) return;
-        void submit(buildRespondCall(interaction.issueId, interaction.id, payload, drafts), "Réponse envoyée");
+        void submit(
+          () => hostPort.sendAnswer(buildRespondAction(interaction.issueId, interaction.id, payload, drafts)),
+          "Réponse envoyée",
+        );
       }}
     >
       {questions.map((question, index) => {
@@ -487,19 +488,20 @@ function QuestionForm({
 // --- Confirmations -----------------------------------------------------------
 
 function TargetDocument({ interaction, payload }: { interaction: Interaction; payload: { target?: ConfirmationPayload["target"] } }) {
-  const path = targetDocumentPath(interaction.issueId, payload.target);
+  const target = documentTarget(interaction.issueId, payload.target);
+  const targetKey = target ? `${target.issueId}:${target.key}` : null;
   const [doc, setDoc] = useState<{ title: string | null; body: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
-    if (!open || !path || doc) return;
+    if (!open || !target || doc) return;
     const controller = new AbortController();
-    fetchDocumentBody(path, controller.signal).then(setDoc, (err: unknown) => {
+    hostPort.readTargetDocument(target, controller.signal).then(setDoc, (err: unknown) => {
       if (!controller.signal.aborted) setError(errorMessage(err));
     });
     return () => controller.abort();
-  }, [open, path, doc]);
-  if (!path) return null;
+  }, [open, targetKey, doc]);
+  if (!target) return null;
   const key = payload.target?.key ?? "document";
   return (
     <details className="pq-doc" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
@@ -587,7 +589,12 @@ function ConfirmationForm({
               type="button"
               className="pq-btn pq-btn-danger"
               disabled={sending || reasonMissing}
-              onClick={() => void submit(buildRejectCall(interaction.issueId, interaction.id, reason), "Refus envoyé")}
+              onClick={() =>
+                void submit(
+                  () => hostPort.sendAnswer(buildRejectAction(interaction.issueId, interaction.id, reason)),
+                  "Refus envoyé",
+                )
+              }
             >
               <X size={14} aria-hidden="true" />
               {sending ? "Envoi…" : `Envoyer : ${rejectLabel(payload)}`}
@@ -602,7 +609,10 @@ function ConfirmationForm({
             disabled={sending || Boolean(selectionError)}
             title={selectionError ?? undefined}
             onClick={() =>
-              void submit(buildAcceptCall(interaction.issueId, interaction.id, payload, selected), "Confirmation envoyée")
+              void submit(
+                () => hostPort.sendAnswer(buildAcceptAction(interaction.issueId, interaction.id, payload, selected)),
+                "Confirmation envoyée",
+              )
             }
           >
             <Check size={14} aria-hidden="true" />
@@ -613,8 +623,12 @@ function ConfirmationForm({
             className="pq-btn pq-btn-danger"
             disabled={sending}
             onClick={() => {
-              if (reasonMode === "none") void submit(buildRejectCall(interaction.issueId, interaction.id, ""), "Refus envoyé");
-              else setRejecting(true);
+              if (reasonMode === "none") {
+                void submit(
+                  () => hostPort.sendAnswer(buildRejectAction(interaction.issueId, interaction.id, "")),
+                  "Refus envoyé",
+                );
+              } else setRejecting(true);
             }}
           >
             <X size={14} aria-hidden="true" />
@@ -738,7 +752,12 @@ function VerdictsForm({
           type="button"
           className="pq-btn pq-btn-primary"
           disabled={blocked || sending}
-          onClick={() => void submit(buildVerdictsCall(interaction.issueId, interaction.id, items, drafts), "Verdicts envoyés")}
+          onClick={() =>
+            void submit(
+              () => hostPort.sendAnswer(buildVerdictsAction(interaction.issueId, interaction.id, items, drafts)),
+              "Verdicts envoyés",
+            )
+          }
         >
           <Send size={14} aria-hidden="true" />
           {sending ? "Envoi…" : "Envoyer les verdicts"}
@@ -1028,11 +1047,11 @@ export function QuestionsPage({ context }: PluginPageProps) {
     }
   };
 
-  const run = async (card: QuestionCard, call: HttpCall) => {
+  const run = async (card: QuestionCard, action: () => Promise<void>) => {
     setBusy((b) => ({ ...b, [card.id]: true }));
     setActionError(null);
     try {
-      await hostRequest(call);
+      await action();
       refresh();
     } catch (err) {
       setActionError(errorMessage(err));
@@ -1092,7 +1111,7 @@ export function QuestionsPage({ context }: PluginPageProps) {
                   color={cardTone(card, group.color)}
                   now={now}
                   busy={Boolean(busy[card.id])}
-                  onSnooze={(c, until) => void run(c, snoozeCall(companyId, c, until))}
+                  onSnooze={(c, until) => void run(c, () => hostPort.snoozeCard(companyId, c, until))}
                   onAnswered={onAnswered}
                 />
               </CardBoundary>
@@ -1104,7 +1123,7 @@ export function QuestionsPage({ context }: PluginPageProps) {
         cards={data?.snoozed ?? []}
         now={now}
         busy={busy}
-        onWake={(c) => void run(c, wakeCall(companyId, c))}
+        onWake={(c) => void run(c, () => hostPort.wakeCard(companyId, c))}
       />
       <Toast message={toast} />
     </div>
