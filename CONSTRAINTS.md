@@ -29,3 +29,4 @@ Read before writing code. It never goes down to let a change pass: fix the code,
 
 | ID | Rule | Path | Reason | Owner | Due (YYYY-MM-DD) |
 |---|---|---|---|---|---|
+| MON-1075-01 | No test deleted | `tests/questions.spec.ts` ("extraits") | `cardExcerpt()` was dead code (computed, never rendered) removed in the same commit (fcb0168); the deleted test covered only that dead function, with no surviving behaviour left to assert | general-lead-dev | 2026-11-29 |
