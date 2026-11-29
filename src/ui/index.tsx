@@ -231,6 +231,17 @@ function CardError({ message }: { message: string | null }) {
   );
 }
 
+/** Same visual treatment as `CardError`, worded for a non-submit action (snooze/wake) so it stays
+ * accurate whichever action produced it, and visible outside the (possibly collapsed) card body. */
+function CardActionError({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <div className="pq-card-error" role="alert" style={{ marginTop: 8 }}>
+      Échec : {message}
+    </div>
+  );
+}
+
 // --- Questions ---------------------------------------------------------------
 
 function QuestionForm({
@@ -751,6 +762,7 @@ function Card({ card, interaction, detailError, color, now, busy, submitError, o
           </a>
         ) : null}
       </div>
+      <CardActionError message={submitError} />
     </article>
   );
 }
@@ -778,11 +790,13 @@ function SnoozedSection({
   cards,
   now,
   busy,
+  cardErrors,
   onWake,
 }: {
   cards: QuestionCard[];
   now: number;
   busy: Record<string, boolean>;
+  cardErrors: Record<string, string>;
   onWake: (card: QuestionCard) => void;
 }) {
   if (cards.length === 0) return null;
@@ -792,23 +806,26 @@ function SnoozedSection({
         <AlarmClock size={15} aria-hidden="true" /> En pause <span className="pq-group-n">{cards.length}</span>
       </summary>
       {cards.map((card) => (
-        <div className="pq-row" key={card.id} data-card-id={card.id}>
-          <span className="pq-dot" style={{ background: card.project?.color ?? NEUTRAL }} aria-hidden="true" />
-          <span className="pq-type" style={typeBadgeStyle(card.type)}>
-            {CARD_TYPE_LABELS[card.type]}
-          </span>
-          <span className="pq-row-title">
-            {card.title}
-            <span className="pq-age">
-              {" "}
-              · {card.project?.name ?? "Sans projet"}
-              {card.issue.identifier ? ` · ${card.issue.identifier}` : ""}
+        <div key={card.id} data-card-id={card.id}>
+          <div className="pq-row">
+            <span className="pq-dot" style={{ background: card.project?.color ?? NEUTRAL }} aria-hidden="true" />
+            <span className="pq-type" style={typeBadgeStyle(card.type)}>
+              {CARD_TYPE_LABELS[card.type]}
             </span>
-          </span>
-          <span className="pq-age">jusqu'à {formatUntil(card.snoozedUntil!, now)}</span>
-          <button type="button" className="pq-btn" disabled={busy[card.id]} onClick={() => onWake(card)}>
-            <BellRing size={14} aria-hidden="true" /> Réveiller
-          </button>
+            <span className="pq-row-title">
+              {card.title}
+              <span className="pq-age">
+                {" "}
+                · {card.project?.name ?? "Sans projet"}
+                {card.issue.identifier ? ` · ${card.issue.identifier}` : ""}
+              </span>
+            </span>
+            <span className="pq-age">jusqu'à {formatUntil(card.snoozedUntil!, now)}</span>
+            <button type="button" className="pq-btn" disabled={busy[card.id]} onClick={() => onWake(card)}>
+              <BellRing size={14} aria-hidden="true" /> Réveiller
+            </button>
+          </div>
+          <CardActionError message={cardErrors[card.id] ?? null} />
         </div>
       ))}
     </details>
@@ -913,7 +930,7 @@ export function QuestionsPage({ context }: PluginPageProps) {
           </div>
         </section>
       ))}
-      <SnoozedSection cards={queue.snoozed} now={now} busy={queue.busy} onWake={onWake} />
+      <SnoozedSection cards={queue.snoozed} now={now} busy={queue.busy} cardErrors={queue.cardErrors} onWake={onWake} />
       <Toast message={toast} />
     </div>
   );
