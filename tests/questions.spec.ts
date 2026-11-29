@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import manifest from "../src/manifest.js";
 import {
-  cardExcerpt,
+  CARD_TYPES,
+  cardTypeLabel,
+  cardTypeTone,
   collectCards,
+  detectCardType,
   groupByProject,
-  isSnoozable,
   NO_PROJECT_LABEL,
   snoozePresets,
-  SNOOZABLE_TYPES,
   toCard,
   formatAge,
   type AttentionItem,
@@ -105,7 +106,6 @@ describe("filtre des cartes", () => {
       NOW,
     );
     expect(card?.type).toBe("plan");
-    expect(card?.excerpt).toBe("Résumé");
   });
 
   it("donne la tâche source, le projet et l'agent", () => {
@@ -149,26 +149,42 @@ describe("pause", () => {
     expect(card.snoozedUntil).toBeNull();
   });
 
-  it("tous les types de carte affichés se mettent en pause", () => {
-    expect([...SNOOZABLE_TYPES].sort()).toEqual(["confirmation", "plan", "question", "verdicts"]);
-    for (const type of ["question", "confirmation", "verdicts", "plan"] as const) {
-      expect(isSnoozable({ type })).toBe(true);
+  it("le registre des types de carte couvre les 4 familles, chacune avec un libellé et une teinte", () => {
+    expect([...CARD_TYPES].sort()).toEqual(["confirmation", "plan", "question", "verdicts"]);
+    for (const type of CARD_TYPES) {
+      expect(cardTypeLabel(type).length).toBeGreaterThan(0);
+      expect(cardTypeTone(type)).toMatch(/^#[0-9a-f]{6}$/);
     }
   });
 
-  it("une pause s'applique aussi aux confirmations et aux verdicts", () => {
+  it("détecte le type de carte sur la même clé que toCard : le type d'interaction, affiné par le plan", () => {
+    expect(detectCardType("ask_user_questions", undefined)).toBe("question");
+    expect(detectCardType("request_confirmation", undefined)).toBe("confirmation");
+    expect(detectCardType("request_checkbox_confirmation", undefined)).toBe("confirmation");
+    expect(detectCardType("request_item_verdicts", undefined)).toBe("verdicts");
+    expect(detectCardType("request_confirmation", "plan_approval")).toBe("plan");
+  });
+
+  it("une pause s'applique à toutes les familles : confirmation, verdicts, question et plan", () => {
     const items = [
       interaction("conf", "request_confirmation", { snoozedUntil: "2026-11-25T08:00:00.000Z" }),
       interaction("verd", "request_item_verdicts", {
         dismissal: { kind: "snooze", isActive: true, snoozedUntil: "2026-11-30T08:00:00.000Z" },
       }),
       interaction("q", "ask_user_questions", { snoozedUntil: "2026-11-25T08:00:00.000Z" }),
+      interaction(
+        "plan",
+        "request_confirmation",
+        { snoozedUntil: "2026-11-25T08:00:00.000Z" },
+        { kind: "plan_approval", planTitle: "Plan" },
+      ),
     ];
     const { active, snoozed } = collectCards(items, NOW);
     expect(active).toEqual([]);
     expect(snoozed.map((c) => [c.id, c.snoozeSource])).toEqual([
       ["conf", "triage"],
       ["q", "triage"],
+      ["plan", "triage"],
       ["verd", "inbox"],
     ]);
   });
@@ -214,14 +230,6 @@ describe("groupement par projet", () => {
 });
 
 describe("formats", () => {
-  it("extraits", () => {
-    expect(cardExcerpt({ kind: "questions", questionCount: 3, firstQuestionText: "Q ?" })).toBe("Q ? (+2 autres)");
-    expect(cardExcerpt({ kind: "item_verdicts", itemCount: 2, promptExcerpt: "Posts" })).toBe(
-      "2 éléments à trancher — Posts",
-    );
-    expect(cardExcerpt(null)).toBeNull();
-  });
-
   it("ancienneté", () => {
     expect(formatAge("2026-11-24T17:59:40Z", NOW)).toBe("à l'instant");
     expect(formatAge("2026-11-24T17:30:00Z", NOW)).toBe("il y a 30 min");

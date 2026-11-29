@@ -12,8 +12,8 @@
 /** Seule source d'attention admise sur la page. */
 export const CARD_SOURCE_KIND = "issue_thread_interaction";
 
-/** Types d'interaction affichés, et leur famille de carte. */
-export const INTERACTION_KIND_TO_TYPE = {
+/** Types d'interaction affichés, et leur famille de carte par défaut. */
+const INTERACTION_KIND_TO_TYPE = {
   ask_user_questions: "question",
   request_confirmation: "confirmation",
   request_checkbox_confirmation: "confirmation",
@@ -23,23 +23,43 @@ export const INTERACTION_KIND_TO_TYPE = {
 export type InteractionKind = keyof typeof INTERACTION_KIND_TO_TYPE;
 export type CardType = (typeof INTERACTION_KIND_TO_TYPE)[InteractionKind] | "plan";
 
-export const CARD_TYPE_LABELS: Record<CardType, string> = {
-  question: "Question",
-  confirmation: "Confirmation",
-  verdicts: "Verdicts",
-  plan: "Validation de plan",
+/**
+ * Registre des familles de carte : une entrée par `CardType`, chacune avec
+ * son libellé et sa teinte (`Record<CardType, …>` force toute nouvelle
+ * famille à y être déclarée, sinon le type ne compile pas). Le formulaire
+ * par famille est déclaré au même endroit côté UI (`CARD_FORMS` dans
+ * `src/ui/index.tsx`), gardé hors de ce module pur car il dépend de React.
+ */
+interface CardTypeDefinition {
+  readonly label: string;
+  readonly tone: string;
+}
+
+const CARD_TYPE_REGISTRY: Record<CardType, CardTypeDefinition> = {
+  question: { label: "Question", tone: "#2563eb" },
+  confirmation: { label: "Confirmation", tone: "#d97706" },
+  verdicts: { label: "Verdicts", tone: "#7c3aed" },
+  plan: { label: "Validation de plan", tone: "#64748b" },
 };
 
+export const CARD_TYPES: readonly CardType[] = Object.keys(CARD_TYPE_REGISTRY) as CardType[];
+
+export function cardTypeLabel(type: CardType): string {
+  return CARD_TYPE_REGISTRY[type].label;
+}
+
+export function cardTypeTone(type: CardType): string {
+  return CARD_TYPE_REGISTRY[type].tone;
+}
+
 /**
- * Familles de carte qu'on peut mettre en pause : toutes celles de la page
- * (questions, confirmations, verdicts, validations de plan).
+ * Détecte la famille de carte à partir de la même clé que `toCard` : le
+ * type d'interaction, affiné par `detail.kind` quand il porte un plan (une
+ * validation de plan reste une `request_confirmation` côté interaction).
  */
-export const SNOOZABLE_TYPES: ReadonlySet<CardType> = new Set<CardType>([
-  "question",
-  "confirmation",
-  "verdicts",
-  "plan",
-]);
+export function detectCardType(interactionKind: InteractionKind, detailKind: string | undefined): CardType {
+  return detailKind === "plan_approval" ? "plan" : INTERACTION_KIND_TO_TYPE[interactionKind];
+}
 
 export const NO_PROJECT_KEY = "__sans-projet__";
 export const NO_PROJECT_LABEL = "Sans projet";
@@ -83,7 +103,6 @@ export interface AttentionItem {
   dismissal?: AttentionDismissal | null;
   snoozedUntil?: string | null;
   archivedAt?: string | null;
-  decideBy?: string | null;
 }
 
 export interface AttentionResponse {
@@ -101,13 +120,11 @@ export interface QuestionCard {
   type: CardType;
   interactionKind: InteractionKind;
   title: string;
-  excerpt: string | null;
   href: string | null;
   issue: { id: string | null; identifier: string | null; title: string | null; href: string | null };
   project: AttentionProject | null;
   agentName: string | null;
   createdAt: string;
-  decideBy: string | null;
   dismissalKey: string | null;
   /** Fin de la pause si la carte est en pause, sinon null. */
   snoozedUntil: string | null;
@@ -118,37 +135,10 @@ function str(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
-function num(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
 function time(value: string | null | undefined): number {
   if (!value) return 0;
   const t = new Date(value).getTime();
   return Number.isFinite(t) ? t : 0;
-}
-
-/** Extrait court affiché sous le titre, selon la forme du détail. */
-export function cardExcerpt(detail: Record<string, unknown> | null | undefined): string | null {
-  if (!detail) return null;
-  switch (detail.kind) {
-    case "questions": {
-      const first = str(detail.firstQuestionText);
-      const count = num(detail.questionCount) ?? 0;
-      if (!first) return count > 0 ? `${count} question${count > 1 ? "s" : ""}` : null;
-      return count > 1 ? `${first} (+${count - 1} autre${count > 2 ? "s" : ""})` : first;
-    }
-    case "item_verdicts": {
-      const prompt = str(detail.promptExcerpt);
-      const count = num(detail.itemCount);
-      const head = count != null ? `${count} élément${count > 1 ? "s" : ""} à trancher` : null;
-      return [head, prompt].filter(Boolean).join(" — ") || null;
-    }
-    case "plan_approval":
-      return str(detail.summaryExcerpt) ?? str(detail.planTitle);
-    default:
-      return str(detail.promptExcerpt) ?? str(detail.summaryExcerpt);
-  }
 }
 
 /**
@@ -182,7 +172,7 @@ export function toCard(item: AttentionItem, now: number): QuestionCard | null {
   }
 
   const detailKind = item.detail?.kind;
-  const type: CardType = detailKind === "plan_approval" ? "plan" : INTERACTION_KIND_TO_TYPE[kind];
+  const type: CardType = detectCardType(kind, typeof detailKind === "string" ? detailKind : undefined);
   const issue = item.relatedIssue ?? null;
   const issueIdFromMeta = str(item.subject.metadata?.issueId);
 
@@ -191,8 +181,7 @@ export function toCard(item: AttentionItem, now: number): QuestionCard | null {
     sourceKind: CARD_SOURCE_KIND,
     type,
     interactionKind: kind,
-    title: str(item.subject.title) ?? CARD_TYPE_LABELS[type],
-    excerpt: cardExcerpt(item.detail),
+    title: str(item.subject.title) ?? cardTypeLabel(type),
     href: str(item.subject.href) ?? str(issue?.href),
     issue: {
       id: str(issue?.id) ?? issueIdFromMeta,
@@ -203,15 +192,10 @@ export function toCard(item: AttentionItem, now: number): QuestionCard | null {
     project: item.project ?? null,
     agentName: str(item.originAgentName),
     createdAt: item.createdAt ?? item.activityAt ?? new Date(now).toISOString(),
-    decideBy: str(item.decideBy),
     dismissalKey: str(item.dismissalKey),
     snoozedUntil,
     snoozeSource,
   };
-}
-
-export function isSnoozable(card: Pick<QuestionCard, "type">): boolean {
-  return SNOOZABLE_TYPES.has(card.type);
 }
 
 export interface SplitCards {
