@@ -36,6 +36,8 @@ Payloads come from `GET /api/issues/:issueId/interactions`.
 
 The UI reads the host API from the same origin (`GET /api/companies/:id/attention?all=true&includeDismissed=true`) with the browser session. The worker only answers the health check: it cannot reach the local API (the SSRF filter of `ctx.http` blocks private addresses). The plugin follows the company currently selected in the UI.
 
+The page, the top-bar button and the sidebar link all read the same question queue (`src/question-queue.ts`, a module-level singleton created once per plugin load): one visibility rule, one badge count, one refresh cadence shared by every surface — see `GLOSSARY.md`.
+
 ## Install
 
 The package is published on GitHub Packages. GitHub Packages requires a token even for public packages, so the user running the Paperclip server needs this in `~/.npmrc` (token with `read:packages`):

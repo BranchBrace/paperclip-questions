@@ -22,8 +22,8 @@ Read before writing code. It never goes down to let a change pass: fix the code,
 
 | Measure | Today | Direction |
 |---|---|---|
-| Tests | 69 | must not decrease |
-| `src/ui/index.tsx` lines | 1138 | should decrease |
+| Tests | 86 | must not decrease |
+| `src/ui/index.tsx` lines | 1015 | should decrease |
 
 ## Exceptions
 

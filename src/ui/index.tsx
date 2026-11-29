@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Component, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   useHostLocation,
   useHostNavigation,
@@ -23,16 +23,12 @@ import {
 } from "lucide-react";
 import {
   CARD_TYPE_LABELS,
-  collectCards,
   formatAge,
   formatUntil,
-  groupByProject,
   isSnoozable,
   snoozePresets,
   type ProjectGroup,
   type QuestionCard,
-  type SortOrder,
-  type SplitCards,
 } from "../questions.js";
 import type { DocumentTarget } from "../host-port.js";
 import type { Interaction } from "../answers.js";
@@ -67,106 +63,13 @@ import {
   type VerdictsFormState,
 } from "../answer-forms/verdicts-form.js";
 import { hostPort } from "./host-port.js";
+import { questionQueue } from "./question-queue.js";
+import { useQuestionQueue } from "./use-question-queue.js";
 import { projectIcon } from "./icons.js";
 import { Markdown } from "./markdown.js";
 
-const REFRESH_MS = 60_000;
-const SIDEBAR_REFRESH_MS = 120_000;
-const SORT_STORAGE_KEY = "paperclip-questions:sort";
 const NEUTRAL = "var(--muted-foreground, #737373)";
 const TOAST_MS = 4_000;
-
-// --- Données ---------------------------------------------------------------
-
-interface CardsState {
-  data: SplitCards | null;
-  loading: boolean;
-  error: string | null;
-  refresh: () => void;
-}
-
-function useCards(companyId: string | null, intervalMs: number): CardsState {
-  const [data, setData] = useState<SplitCards | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
-  const refresh = useCallback(() => setTick((t) => t + 1), []);
-
-  useEffect(() => {
-    if (!companyId) return;
-    const controller = new AbortController();
-    setLoading(true);
-    hostPort
-      .listAttentionCards(companyId, controller.signal)
-      .then((items) => {
-        setData(collectCards(items, Date.now()));
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return;
-        setError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [companyId, tick]);
-
-  useEffect(() => {
-    const timer = window.setInterval(refresh, intervalMs);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") refresh();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [refresh, intervalMs]);
-
-  return { data, loading, error, refresh };
-}
-
-interface DetailsState {
-  byId: Record<string, Interaction>;
-  errors: Record<string, string>;
-}
-
-/** Payload complet de chaque carte active, lu tâche par tâche. */
-function useInteractionDetails(cards: QuestionCard[]): DetailsState {
-  const [state, setState] = useState<DetailsState>({ byId: {}, errors: {} });
-  const issueIds = useMemo(
-    () => [...new Set(cards.map((card) => card.issue.id).filter((id): id is string => Boolean(id)))],
-    [cards],
-  );
-
-  useEffect(() => {
-    if (issueIds.length === 0) return;
-    const controller = new AbortController();
-    Promise.all(
-      issueIds.map((issueId) =>
-        hostPort.readInteractions(issueId, controller.signal).then(
-          (list) => ({ issueId, list, error: null as string | null }),
-          (err: unknown) => ({ issueId, list: [] as Interaction[], error: err instanceof Error ? err.message : String(err) }),
-        ),
-      ),
-    ).then((results) => {
-      if (controller.signal.aborted) return;
-      setState((prev) => {
-        const byId = { ...prev.byId };
-        const errors: Record<string, string> = {};
-        for (const { issueId, list, error } of results) {
-          if (error) errors[issueId] = error;
-          for (const interaction of list) byId[interaction.id] = interaction;
-        }
-        return { byId, errors };
-      });
-    });
-    return () => controller.abort();
-  }, [issueIds]);
-
-  return state;
-}
 
 // --- Styles ----------------------------------------------------------------
 
@@ -316,27 +219,8 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-// --- Envoi d'une réponse ---------------------------------------------------
-
-type Submit = (action: () => Promise<void>, doneMessage: string) => Promise<void>;
-
-/** Envoie l'action ; garde l'erreur sur la carte sans toucher à la saisie. */
-function useSubmit(card: QuestionCard, onAnswered: (card: QuestionCard, message: string) => void) {
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const submit: Submit = async (action, doneMessage) => {
-    setSending(true);
-    setError(null);
-    try {
-      await action();
-      onAnswered(card, doneMessage);
-    } catch (err) {
-      setError(errorMessage(err));
-      setSending(false);
-    }
-  };
-  return { sending, error, submit };
-}
+/** A card's action: runs `action`; the queue hides the card on success, keeps the error on it otherwise. */
+type SubmitAction = (card: QuestionCard, action: () => Promise<void>, doneMessage: string) => void;
 
 function CardError({ message }: { message: string | null }) {
   if (!message) return null;
@@ -347,19 +231,33 @@ function CardError({ message }: { message: string | null }) {
   );
 }
 
+/** Same visual treatment as `CardError`, worded for a non-submit action (snooze/wake) so it stays
+ * accurate whichever action produced it, and visible outside the (possibly collapsed) card body. */
+function CardActionError({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <div className="pq-card-error" role="alert" style={{ marginTop: 8 }}>
+      Échec : {message}
+    </div>
+  );
+}
+
 // --- Questions ---------------------------------------------------------------
 
 function QuestionForm({
   card,
   interaction,
-  onAnswered,
+  busy,
+  error,
+  onSubmit,
 }: {
   card: QuestionCard;
   interaction: Interaction;
-  onAnswered: (card: QuestionCard, message: string) => void;
+  busy: boolean;
+  error: string | null;
+  onSubmit: SubmitAction;
 }) {
   const [state, setState] = useState<QuestionFormState>(() => createQuestionForm(interaction));
-  const { sending, error, submit } = useSubmit(card, onAnswered);
   const view = questionFormView(state);
 
   return (
@@ -367,8 +265,8 @@ function QuestionForm({
       className="pq-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!view.canSubmit || sending) return;
-        void submit(() => hostPort.sendAnswer(buildQuestionAnswer(state)), "Réponse envoyée");
+        if (!view.canSubmit || busy) return;
+        onSubmit(card, () => hostPort.sendAnswer(buildQuestionAnswer(state)), "Réponse envoyée");
       }}
     >
       {view.questions.map((question) => {
@@ -458,9 +356,9 @@ function QuestionForm({
       <CardError message={error} />
       <div className="pq-submit">
         <span className="pq-hint">{view.hint}</span>
-        <button type="submit" className="pq-btn pq-btn-primary" disabled={!view.canSubmit || sending}>
+        <button type="submit" className="pq-btn pq-btn-primary" disabled={!view.canSubmit || busy}>
           <Send size={14} aria-hidden="true" />
-          {sending ? "Envoi…" : view.submitLabel}
+          {busy ? "Envoi…" : view.submitLabel}
         </button>
       </div>
     </form>
@@ -502,18 +400,21 @@ function TargetDocument({ target, label }: { target: DocumentTarget | null; labe
 function ConfirmationForm({
   card,
   interaction,
-  onAnswered,
+  busy,
+  error,
+  onSubmit,
 }: {
   card: QuestionCard;
   interaction: Interaction;
-  onAnswered: (card: QuestionCard, message: string) => void;
+  busy: boolean;
+  error: string | null;
+  onSubmit: SubmitAction;
 }) {
   const [state, setState] = useState<ConfirmationFormState>(() => createConfirmationForm(interaction));
-  const { sending, error, submit } = useSubmit(card, onAnswered);
   const view = confirmationFormView(state);
 
   const doReject = (next: ConfirmationFormState) =>
-    void submit(() => hostPort.sendAnswer(submitReject(next)), "Refus envoyé");
+    onSubmit(card, () => hostPort.sendAnswer(submitReject(next)), "Refus envoyé");
 
   return (
     <div className="pq-form">
@@ -553,17 +454,17 @@ function ConfirmationForm({
             }}
           />
           <div className="pq-submit" style={{ marginTop: 8 }}>
-            <button type="button" className="pq-btn pq-btn-ghost" disabled={sending} onClick={() => setState((s) => cancelReject(s))}>
+            <button type="button" className="pq-btn pq-btn-ghost" disabled={busy} onClick={() => setState((s) => cancelReject(s))}>
               Annuler
             </button>
             <button
               type="button"
               className="pq-btn pq-btn-danger"
-              disabled={sending || !view.canSubmitReject}
+              disabled={busy || !view.canSubmitReject}
               onClick={() => doReject(state)}
             >
               <X size={14} aria-hidden="true" />
-              {sending ? "Envoi…" : `Envoyer : ${view.rejectLabel}`}
+              {busy ? "Envoi…" : `Envoyer : ${view.rejectLabel}`}
             </button>
           </div>
         </div>
@@ -572,20 +473,20 @@ function ConfirmationForm({
           <button
             type="button"
             className="pq-btn pq-btn-primary"
-            disabled={sending || !view.canAccept}
+            disabled={busy || !view.canAccept}
             title={view.selectionError ?? undefined}
-            onClick={() => void submit(() => hostPort.sendAnswer(buildAccept(state)), "Confirmation envoyée")}
+            onClick={() => onSubmit(card, () => hostPort.sendAnswer(buildAccept(state)), "Confirmation envoyée")}
           >
             <Check size={14} aria-hidden="true" />
-            {sending ? "Envoi…" : view.acceptLabel}
+            {busy ? "Envoi…" : view.acceptLabel}
           </button>
           <button
             type="button"
             className="pq-btn pq-btn-danger"
-            disabled={sending}
+            disabled={busy}
             onClick={() => {
               const intent = requestReject(state);
-              if (intent.kind === "submit") void submit(() => hostPort.sendAnswer(intent.action), "Refus envoyé");
+              if (intent.kind === "submit") onSubmit(card, () => hostPort.sendAnswer(intent.action), "Refus envoyé");
               else setState(intent.state);
             }}
           >
@@ -604,14 +505,17 @@ function ConfirmationForm({
 function VerdictsForm({
   card,
   interaction,
-  onAnswered,
+  busy,
+  error,
+  onSubmit,
 }: {
   card: QuestionCard;
   interaction: Interaction;
-  onAnswered: (card: QuestionCard, message: string) => void;
+  busy: boolean;
+  error: string | null;
+  onSubmit: SubmitAction;
 }) {
   const [state, setState] = useState<VerdictsFormState>(() => createVerdictsForm(interaction));
-  const { sending, error, submit } = useSubmit(card, onAnswered);
   const view = verdictsFormView(state);
 
   return (
@@ -623,7 +527,7 @@ function VerdictsForm({
       <TargetDocument target={view.target} label={view.targetLabel} />
       {view.canBulkApprove ? (
         <div>
-          <button type="button" className="pq-btn" disabled={sending} onClick={() => setState((s) => approveAll(s))}>
+          <button type="button" className="pq-btn" disabled={busy} onClick={() => setState((s) => approveAll(s))}>
             <CheckCheck size={14} aria-hidden="true" /> Tout approuver
           </button>
         </div>
@@ -684,11 +588,11 @@ function VerdictsForm({
         <button
           type="button"
           className="pq-btn pq-btn-primary"
-          disabled={!view.canSubmit || sending}
-          onClick={() => void submit(() => hostPort.sendAnswer(buildVerdictsAnswer(state)), "Verdicts envoyés")}
+          disabled={!view.canSubmit || busy}
+          onClick={() => onSubmit(card, () => hostPort.sendAnswer(buildVerdictsAnswer(state)), "Verdicts envoyés")}
         >
           <Send size={14} aria-hidden="true" />
-          {sending ? "Envoi…" : "Envoyer les verdicts"}
+          {busy ? "Envoi…" : "Envoyer les verdicts"}
         </button>
       </div>
     </div>
@@ -730,29 +634,37 @@ interface CardProps {
   color: string;
   now: number;
   busy: boolean;
+  submitError: string | null;
   onSnooze: (card: QuestionCard, until: Date) => void;
-  onAnswered: (card: QuestionCard, message: string) => void;
+  onSubmit: SubmitAction;
 }
 
-function CardBody({ card, interaction, detailError, onAnswered }: Omit<CardProps, "color" | "now" | "busy" | "onSnooze">) {
+function CardBody({
+  card,
+  interaction,
+  detailError,
+  busy,
+  submitError,
+  onSubmit,
+}: Omit<CardProps, "color" | "now" | "onSnooze">) {
   if (!interaction) {
     if (detailError) return <div className="pq-card-error">Formulaire indisponible : {detailError}</div>;
     return <div className="pq-age">Chargement du formulaire…</div>;
   }
   switch (interaction.kind) {
     case "ask_user_questions":
-      return <QuestionForm card={card} interaction={interaction} onAnswered={onAnswered} />;
+      return <QuestionForm card={card} interaction={interaction} busy={busy} error={submitError} onSubmit={onSubmit} />;
     case "request_confirmation":
     case "request_checkbox_confirmation":
-      return <ConfirmationForm card={card} interaction={interaction} onAnswered={onAnswered} />;
+      return <ConfirmationForm card={card} interaction={interaction} busy={busy} error={submitError} onSubmit={onSubmit} />;
     case "request_item_verdicts":
-      return <VerdictsForm card={card} interaction={interaction} onAnswered={onAnswered} />;
+      return <VerdictsForm card={card} interaction={interaction} busy={busy} error={submitError} onSubmit={onSubmit} />;
     default:
       return <div className="pq-age">Type de carte non pris en charge : {interaction.kind}</div>;
   }
 }
 
-function Card({ card, interaction, detailError, color, now, busy, onSnooze, onAnswered }: CardProps) {
+function Card({ card, interaction, detailError, color, now, busy, submitError, onSnooze, onSubmit }: CardProps) {
   const nav = useHostNavigation();
   const [choosing, setChoosing] = useState(false);
   const presets = useMemo(() => snoozePresets(new Date()), [choosing]);
@@ -807,7 +719,7 @@ function Card({ card, interaction, detailError, color, now, busy, onSnooze, onAn
       {/* Réduit : le formulaire reste monté (hidden) pour garder la saisie en cours. */}
       <div className="pq-card-body" hidden={!open}>
         {interaction?.summary ? <Markdown source={interaction.summary} className="pq-summary" /> : null}
-        <CardBody card={card} interaction={interaction} detailError={detailError} onAnswered={onAnswered} />
+        <CardBody card={card} interaction={interaction} detailError={detailError} busy={busy} submitError={submitError} onSubmit={onSubmit} />
       </div>
       <div className="pq-foot">
         {!open ? (
@@ -850,6 +762,7 @@ function Card({ card, interaction, detailError, color, now, busy, onSnooze, onAn
           </a>
         ) : null}
       </div>
+      <CardActionError message={submitError} />
     </article>
   );
 }
@@ -877,11 +790,13 @@ function SnoozedSection({
   cards,
   now,
   busy,
+  cardErrors,
   onWake,
 }: {
   cards: QuestionCard[];
   now: number;
   busy: Record<string, boolean>;
+  cardErrors: Record<string, string>;
   onWake: (card: QuestionCard) => void;
 }) {
   if (cards.length === 0) return null;
@@ -891,35 +806,30 @@ function SnoozedSection({
         <AlarmClock size={15} aria-hidden="true" /> En pause <span className="pq-group-n">{cards.length}</span>
       </summary>
       {cards.map((card) => (
-        <div className="pq-row" key={card.id} data-card-id={card.id}>
-          <span className="pq-dot" style={{ background: card.project?.color ?? NEUTRAL }} aria-hidden="true" />
-          <span className="pq-type" style={typeBadgeStyle(card.type)}>
-            {CARD_TYPE_LABELS[card.type]}
-          </span>
-          <span className="pq-row-title">
-            {card.title}
-            <span className="pq-age">
-              {" "}
-              · {card.project?.name ?? "Sans projet"}
-              {card.issue.identifier ? ` · ${card.issue.identifier}` : ""}
+        <div key={card.id} data-card-id={card.id}>
+          <div className="pq-row">
+            <span className="pq-dot" style={{ background: card.project?.color ?? NEUTRAL }} aria-hidden="true" />
+            <span className="pq-type" style={typeBadgeStyle(card.type)}>
+              {CARD_TYPE_LABELS[card.type]}
             </span>
-          </span>
-          <span className="pq-age">jusqu'à {formatUntil(card.snoozedUntil!, now)}</span>
-          <button type="button" className="pq-btn" disabled={busy[card.id]} onClick={() => onWake(card)}>
-            <BellRing size={14} aria-hidden="true" /> Réveiller
-          </button>
+            <span className="pq-row-title">
+              {card.title}
+              <span className="pq-age">
+                {" "}
+                · {card.project?.name ?? "Sans projet"}
+                {card.issue.identifier ? ` · ${card.issue.identifier}` : ""}
+              </span>
+            </span>
+            <span className="pq-age">jusqu'à {formatUntil(card.snoozedUntil!, now)}</span>
+            <button type="button" className="pq-btn" disabled={busy[card.id]} onClick={() => onWake(card)}>
+              <BellRing size={14} aria-hidden="true" /> Réveiller
+            </button>
+          </div>
+          <CardActionError message={cardErrors[card.id] ?? null} />
         </div>
       ))}
     </details>
   );
-}
-
-function readSort(): SortOrder {
-  try {
-    return window.localStorage.getItem(SORT_STORAGE_KEY) === "newest" ? "newest" : "oldest";
-  } catch {
-    return "oldest";
-  }
 }
 
 function Toast({ message }: { message: string | null }) {
@@ -933,29 +843,10 @@ function Toast({ message }: { message: string | null }) {
 
 export function QuestionsPage({ context }: PluginPageProps) {
   const companyId = context.companyId;
-  const { data, loading, error, refresh } = useCards(companyId, REFRESH_MS);
-  const [order, setOrder] = useState<SortOrder>(readSort);
-  const [busy, setBusy] = useState<Record<string, boolean>>({});
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [answered, setAnswered] = useState<Set<string>>(() => new Set());
+  const queue = useQuestionQueue(companyId);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   const now = Date.now();
-
-  const activeCards = useMemo(() => data?.active ?? [], [data]);
-  const details = useInteractionDetails(activeCards);
-  // Cachée dès l'envoi, ou si l'interaction n'est plus en attente (résolue ailleurs).
-  const visible = useMemo(
-    () =>
-      activeCards.filter((card) => {
-        if (answered.has(card.id)) return false;
-        const detail = details.byId[card.id];
-        return !detail || detail.status === "pending";
-      }),
-    [activeCards, answered, details],
-  );
-  const groups = useMemo(() => groupByProject(visible, order), [visible, order]);
-  const total = visible.length;
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
@@ -966,32 +857,24 @@ export function QuestionsPage({ context }: PluginPageProps) {
   };
 
   const toggleOrder = () => {
-    const next: SortOrder = order === "oldest" ? "newest" : "oldest";
-    setOrder(next);
-    try {
-      window.localStorage.setItem(SORT_STORAGE_KEY, next);
-    } catch {
-      // stockage indisponible : tri non mémorisé
-    }
+    questionQueue.setOrder(queue.order === "oldest" ? "newest" : "oldest");
   };
 
-  const run = async (card: QuestionCard, action: () => Promise<void>) => {
-    setBusy((b) => ({ ...b, [card.id]: true }));
-    setActionError(null);
-    try {
-      await action();
-      refresh();
-    } catch (err) {
-      setActionError(errorMessage(err));
-    } finally {
-      setBusy((b) => ({ ...b, [card.id]: false }));
-    }
+  const onSubmit: SubmitAction = (card, action, doneMessage) => {
+    void questionQueue.answer(card, action).then(
+      () => showToast(`${doneMessage} : ${card.title}`),
+      () => {
+        // l'erreur est déjà posée sur la carte par la file ; rien à faire ici
+      },
+    );
   };
 
-  const onAnswered = (card: QuestionCard, message: string) => {
-    setAnswered((prev) => new Set(prev).add(card.id));
-    showToast(`${message} : ${card.title}`);
-    refresh();
+  const onSnooze = (card: QuestionCard, until: Date) => {
+    void questionQueue.snooze(card, until);
+  };
+
+  const onWake = (card: QuestionCard) => {
+    void questionQueue.wake(card);
   };
 
   if (!companyId) {
@@ -1004,16 +887,16 @@ export function QuestionsPage({ context }: PluginPageProps) {
       <div className="pq-head">
         <h1>
           <MessageCircleQuestion size={20} aria-hidden="true" /> Questions
-          <span className="pq-count" aria-label={`${total} cartes en attente`}>
-            {total}
+          <span className="pq-count" aria-label={`${queue.total} cartes en attente`}>
+            {queue.total}
           </span>
         </h1>
         <div className="pq-tools">
           <button type="button" className="pq-btn" onClick={toggleOrder} title="Changer l'ordre">
             <ArrowDownUp size={14} aria-hidden="true" />
-            {order === "oldest" ? "Plus anciennes d'abord" : "Plus récentes d'abord"}
+            {queue.order === "oldest" ? "Plus anciennes d'abord" : "Plus récentes d'abord"}
           </button>
-          <button type="button" className="pq-btn" onClick={refresh} disabled={loading}>
+          <button type="button" className="pq-btn" onClick={() => questionQueue.refresh()} disabled={queue.loading}>
             <RefreshCw size={14} aria-hidden="true" /> Actualiser
           </button>
         </div>
@@ -1022,11 +905,10 @@ export function QuestionsPage({ context }: PluginPageProps) {
         Réponds ici, sans ouvrir la tâche : questions, confirmations et verdicts qui t'attendent. Ni tâches, ni chaînes
         bloquées, ni runs en échec.
       </p>
-      {error ? <div className="pq-error">Lecture impossible : {error}</div> : null}
-      {actionError ? <div className="pq-error">Action refusée : {actionError}</div> : null}
-      {!data && loading ? <div className="pq-empty">Chargement…</div> : null}
-      {data && total === 0 ? <div className="pq-empty">Aucune question en attente.</div> : null}
-      {groups.map((group) => (
+      {queue.loadError ? <div className="pq-error">Lecture impossible : {queue.loadError}</div> : null}
+      {!queue.loaded && queue.loading ? <div className="pq-empty">Chargement…</div> : null}
+      {queue.loaded && queue.total === 0 ? <div className="pq-empty">Aucune question en attente.</div> : null}
+      {queue.groups.map((group) => (
         <section className="pq-group" key={group.key} data-project={group.name}>
           <GroupHeader group={group} count={group.cards.length} />
           <div className="pq-list">
@@ -1034,25 +916,21 @@ export function QuestionsPage({ context }: PluginPageProps) {
               <CardBoundary key={card.id}>
                 <Card
                   card={card}
-                  interaction={details.byId[card.id] ?? null}
-                  detailError={card.issue.id ? (details.errors[card.issue.id] ?? null) : "tâche inconnue"}
+                  interaction={queue.interactions[card.id] ?? null}
+                  detailError={card.issue.id ? (queue.interactionErrors[card.issue.id] ?? null) : "tâche inconnue"}
                   color={cardTone(card, group.color)}
                   now={now}
-                  busy={Boolean(busy[card.id])}
-                  onSnooze={(c, until) => void run(c, () => hostPort.snoozeCard(companyId, c, until))}
-                  onAnswered={onAnswered}
+                  busy={Boolean(queue.busy[card.id])}
+                  submitError={queue.cardErrors[card.id] ?? null}
+                  onSnooze={onSnooze}
+                  onSubmit={onSubmit}
                 />
               </CardBoundary>
             ))}
           </div>
         </section>
       ))}
-      <SnoozedSection
-        cards={data?.snoozed ?? []}
-        now={now}
-        busy={busy}
-        onWake={(c) => void run(c, () => hostPort.wakeCard(companyId, c))}
-      />
+      <SnoozedSection cards={queue.snoozed} now={now} busy={queue.busy} cardErrors={queue.cardErrors} onWake={onWake} />
       <Toast message={toast} />
     </div>
   );
@@ -1063,8 +941,8 @@ export function QuestionsPage({ context }: PluginPageProps) {
 export function QuestionsSidebarLink({ context }: PluginSidebarProps) {
   const nav = useHostNavigation();
   const location = useHostLocation();
-  const { data } = useCards(context.companyId, SIDEBAR_REFRESH_MS);
-  const count = data?.active.length ?? 0;
+  const queue = useQuestionQueue(context.companyId);
+  const count = queue.total;
   const active = /\/questions\/?$/.test(location.pathname);
   return (
     <a
@@ -1115,8 +993,8 @@ const TOOLBAR_CSS = `
 export function QuestionsToolbarButton({ context }: { context: PluginHostContext }) {
   const nav = useHostNavigation();
   const location = useHostLocation();
-  const { data } = useCards(context.companyId, SIDEBAR_REFRESH_MS);
-  const count = data?.active.length ?? 0;
+  const queue = useQuestionQueue(context.companyId);
+  const count = queue.total;
   const active = /\/questions\/?$/.test(location.pathname);
   return (
     <>
@@ -1135,4 +1013,3 @@ export function QuestionsToolbarButton({ context }: { context: PluginHostContext
     </>
   );
 }
-
