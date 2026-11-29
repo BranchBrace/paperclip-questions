@@ -22,11 +22,13 @@ import {
   X,
 } from "lucide-react";
 import {
-  CARD_TYPE_LABELS,
+  cardTypeLabel,
+  cardTypeTone,
   formatAge,
   formatUntil,
-  isSnoozable,
+  NO_PROJECT_LABEL,
   snoozePresets,
+  type CardType,
   type ProjectGroup,
   type QuestionCard,
 } from "../questions.js";
@@ -194,15 +196,9 @@ const CSS = `
 }
 `;
 
-const TYPE_TONES: Record<QuestionCard["type"], string> = {
-  question: "#2563eb",
-  confirmation: "#d97706",
-  verdicts: "#7c3aed",
-  plan: "#64748b",
-};
-
-function typeBadgeStyle(type: QuestionCard["type"]): CSSProperties {
-  const tone = TYPE_TONES[type];
+/** Teinte d'un type de carte, mise en forme de badge CSS. */
+function typeBadgeStyle(type: CardType): CSSProperties {
+  const tone = cardTypeTone(type);
   return {
     color: `color-mix(in oklab, ${tone} 72%, var(--foreground))`,
     background: `color-mix(in oklab, ${tone} 20%, transparent)`,
@@ -212,7 +208,7 @@ function typeBadgeStyle(type: QuestionCard["type"]): CSSProperties {
 
 /** Teinte de la carte : couleur du projet, sinon celle du type (jamais grise). */
 function cardTone(card: QuestionCard, projectColor: string | null | undefined): string {
-  return projectColor ?? TYPE_TONES[card.type];
+  return projectColor ?? cardTypeTone(card.type);
 }
 
 function errorMessage(err: unknown): string {
@@ -601,6 +597,22 @@ function VerdictsForm({
 
 // --- Carte : isolation d'un plantage de formulaire --------------------------
 
+/** Un formulaire par famille de carte, choisi sur `card.type` (même clé que le registre de questions.ts). */
+type FormComponent = (props: {
+  card: QuestionCard;
+  interaction: Interaction;
+  busy: boolean;
+  error: string | null;
+  onSubmit: SubmitAction;
+}) => ReactNode;
+
+const CARD_FORMS: Record<CardType, FormComponent> = {
+  question: QuestionForm,
+  confirmation: ConfirmationForm,
+  plan: ConfirmationForm,
+  verdicts: VerdictsForm,
+};
+
 interface CardBoundaryState {
   error: Error | null;
 }
@@ -651,17 +663,8 @@ function CardBody({
     if (detailError) return <div className="pq-card-error">Formulaire indisponible : {detailError}</div>;
     return <div className="pq-age">Chargement du formulaire…</div>;
   }
-  switch (interaction.kind) {
-    case "ask_user_questions":
-      return <QuestionForm card={card} interaction={interaction} busy={busy} error={submitError} onSubmit={onSubmit} />;
-    case "request_confirmation":
-    case "request_checkbox_confirmation":
-      return <ConfirmationForm card={card} interaction={interaction} busy={busy} error={submitError} onSubmit={onSubmit} />;
-    case "request_item_verdicts":
-      return <VerdictsForm card={card} interaction={interaction} busy={busy} error={submitError} onSubmit={onSubmit} />;
-    default:
-      return <div className="pq-age">Type de carte non pris en charge : {interaction.kind}</div>;
-  }
+  const Form = CARD_FORMS[card.type];
+  return <Form card={card} interaction={interaction} busy={busy} error={submitError} onSubmit={onSubmit} />;
 }
 
 function Card({ card, interaction, detailError, color, now, busy, submitError, onSnooze, onSubmit }: CardProps) {
@@ -695,7 +698,7 @@ function Card({ card, interaction, detailError, color, now, busy, submitError, o
       <div className="pq-card-top">
         {open ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
         <span className="pq-type" style={typeBadgeStyle(card.type)}>
-          {CARD_TYPE_LABELS[card.type]}
+          {cardTypeLabel(card.type)}
         </span>
         <span className="pq-age" title={new Date(card.createdAt).toLocaleString("fr-FR")}>
           {formatAge(card.createdAt, now)}
@@ -727,35 +730,34 @@ function Card({ card, interaction, detailError, color, now, busy, submitError, o
             <ChevronRight size={14} aria-hidden="true" /> Répondre
           </button>
         ) : null}
-        {isSnoozable(card) ? (
-          choosing ? (
-            <div className="pq-presets" role="group" aria-label="Mettre en pause jusqu'à">
-              <span>Pause :</span>
-              {presets.map((preset) => (
-                <button
-                  key={preset.key}
-                  type="button"
-                  className="pq-btn"
-                  disabled={busy}
-                  title={preset.until.toLocaleString("fr-FR")}
-                  onClick={() => {
-                    setChoosing(false);
-                    onSnooze(card, preset.until);
-                  }}
-                >
-                  {preset.label}
-                </button>
-              ))}
-              <button type="button" className="pq-btn pq-btn-ghost" onClick={() => setChoosing(false)}>
-                Annuler
+        {/* Toutes les familles de carte de la page se mettent en pause (registre des types). */}
+        {choosing ? (
+          <div className="pq-presets" role="group" aria-label="Mettre en pause jusqu'à">
+            <span>Pause :</span>
+            {presets.map((preset) => (
+              <button
+                key={preset.key}
+                type="button"
+                className="pq-btn"
+                disabled={busy}
+                title={preset.until.toLocaleString("fr-FR")}
+                onClick={() => {
+                  setChoosing(false);
+                  onSnooze(card, preset.until);
+                }}
+              >
+                {preset.label}
               </button>
-            </div>
-          ) : (
-            <button type="button" className="pq-btn" disabled={busy} onClick={() => setChoosing(true)}>
-              <AlarmClock size={14} aria-hidden="true" /> Snooze
+            ))}
+            <button type="button" className="pq-btn pq-btn-ghost" onClick={() => setChoosing(false)}>
+              Annuler
             </button>
-          )
-        ) : null}
+          </div>
+        ) : (
+          <button type="button" className="pq-btn" disabled={busy} onClick={() => setChoosing(true)}>
+            <AlarmClock size={14} aria-hidden="true" /> Snooze
+          </button>
+        )}
         {taskHref ? (
           <a className="pq-link" style={{ marginLeft: "auto", fontSize: 12.5 }} {...nav.linkProps(taskHref)}>
             <ExternalLink size={13} aria-hidden="true" /> Voir la tâche{card.issue.identifier ? ` ${card.issue.identifier}` : ""}
@@ -808,15 +810,15 @@ function SnoozedSection({
       {cards.map((card) => (
         <div key={card.id} data-card-id={card.id}>
           <div className="pq-row">
-            <span className="pq-dot" style={{ background: card.project?.color ?? NEUTRAL }} aria-hidden="true" />
+            <span className="pq-dot" style={{ background: cardTone(card, card.project?.color) }} aria-hidden="true" />
             <span className="pq-type" style={typeBadgeStyle(card.type)}>
-              {CARD_TYPE_LABELS[card.type]}
+              {cardTypeLabel(card.type)}
             </span>
             <span className="pq-row-title">
               {card.title}
               <span className="pq-age">
                 {" "}
-                · {card.project?.name ?? "Sans projet"}
+                · {card.project?.name ?? NO_PROJECT_LABEL}
                 {card.issue.identifier ? ` · ${card.issue.identifier}` : ""}
               </span>
             </span>
