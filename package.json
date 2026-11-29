@@ -1,6 +1,6 @@
 {
   "name": "@branchbrace/paperclip-questions",
-  "version": "0.4.1-rc.2",
+  "version": "0.5.0-rc.1",
   "type": "module",
   "description": "Paperclip plugin: a Questions page listing only the cards waiting for the human, grouped by project, answered inline, snoozable.",
   "author": "BranchBrace",

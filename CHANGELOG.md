@@ -1,3 +1,15 @@
+# [0.5.0-rc.1](https://github.com/BranchBrace/paperclip-questions/compare/v0.4.1-rc.2...v0.5.0-rc.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **questions:** surface snooze/wake action errors in the UI ([48fd35a](https://github.com/BranchBrace/paperclip-questions/commit/48fd35a46fb33d2234f87b960ad72b231988b644))
+
+
+### Features
+
+* **questions:** share one question queue across page, toolbar and sidebar ([11f2958](https://github.com/BranchBrace/paperclip-questions/commit/11f29586490b0d1b6751cba48cc4250933673373))
+
 ## [0.4.1-rc.2](https://github.com/BranchBrace/paperclip-questions/compare/v0.4.1-rc.1...v0.4.1-rc.2) (2026-11-28)
 
 
