@@ -1,13 +1,16 @@
-import type { AnswerAction, HostPort, SnoozeTarget, WakeTarget } from "../../src/host-port.js";
+import type { AnswerAction, BlockedIssueWire, HostPort, SnoozeTarget, WakeTarget } from "../../src/host-port.js";
 import type { Interaction } from "../../src/answers.js";
 import type { AttentionItem } from "../../src/questions.js";
 
 export interface FakeHostPort extends HostPort {
   /** Scripted response for the next (and subsequent) `listAttentionCards` call. */
   items: AttentionItem[];
+  /** Scripted response for `listBlockedIssues`. */
+  blockedIssues: BlockedIssueWire[];
   /** Scripted response for `readInteractions`, by issue id. */
   interactionsByIssue: Record<string, Interaction[]>;
   listCalls: number;
+  listBlockedCalls: number;
   /** Issue ids passed to `readInteractions`, in call order. */
   readCalls: string[];
   snoozeCalls: Array<{ companyId: string; card: SnoozeTarget; until: Date }>;
@@ -15,6 +18,7 @@ export interface FakeHostPort extends HostPort {
   answerCalls: AnswerAction[];
   /** Set to make the matching call reject with this message. */
   failList: string | null;
+  failListBlocked: string | null;
   failSnooze: string | null;
   failWake: string | null;
   failAnswer: string | null;
@@ -29,13 +33,16 @@ export interface FakeHostPort extends HostPort {
 export function createFakeHostPort(): FakeHostPort {
   const fake: FakeHostPort = {
     items: [],
+    blockedIssues: [],
     interactionsByIssue: {},
     listCalls: 0,
+    listBlockedCalls: 0,
     readCalls: [],
     snoozeCalls: [],
     wakeCalls: [],
     answerCalls: [],
     failList: null,
+    failListBlocked: null,
     failSnooze: null,
     failWake: null,
     failAnswer: null,
@@ -43,6 +50,11 @@ export function createFakeHostPort(): FakeHostPort {
       fake.listCalls += 1;
       if (fake.failList) throw new Error(fake.failList);
       return fake.items;
+    },
+    async listBlockedIssues() {
+      fake.listBlockedCalls += 1;
+      if (fake.failListBlocked) throw new Error(fake.failListBlocked);
+      return fake.blockedIssues;
     },
     async readInteractions(issueId) {
       fake.readCalls.push(issueId);

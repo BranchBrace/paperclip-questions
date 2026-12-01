@@ -9,6 +9,8 @@
  * passent jamais.
  */
 
+import type { BlockedIssueWire } from "./host-port.js";
+
 /** Seule source d'attention admise sur la page. */
 export const CARD_SOURCE_KIND = "issue_thread_interaction";
 
@@ -313,4 +315,26 @@ export function formatUntil(iso: string, now: number, locale = "fr-FR"): string 
   if (sameDay(date, tomorrow)) return `demain ${timeLabel}`;
   const day = date.toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short" });
   return `${day} ${timeLabel}`;
+}
+
+// --- Tâches bloquées --------------------------------------------------------
+
+export interface BlockedIssue {
+  id: string;
+  identifier: string | null;
+  title: string;
+}
+
+/** Normalise la page `/issues?status=blocked` : ne garde que les issues bloquées, dédoublonnées. */
+export function collectBlockedIssues(items: BlockedIssueWire[]): BlockedIssue[] {
+  const seen = new Set<string>();
+  const blocked: BlockedIssue[] = [];
+  for (const issue of items) {
+    if (!issue || issue.status !== "blocked" || typeof issue.id !== "string" || seen.has(issue.id)) continue;
+    const identifier = typeof issue.identifier === "string" ? issue.identifier : null;
+    const title = typeof issue.title === "string" && issue.title.trim() ? issue.title : (identifier ?? issue.id);
+    seen.add(issue.id);
+    blocked.push({ id: issue.id, identifier, title });
+  }
+  return blocked;
 }

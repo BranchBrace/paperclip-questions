@@ -2,6 +2,7 @@ import type { PaperclipPluginManifestV1 } from "@paperclipai/plugin-sdk";
 import pkg from "../package.json" with { type: "json" };
 
 export const PAGE_ROUTE = "questions";
+export const BLOCKED_ISSUES_ROUTE = "blocked";
 
 const manifest: PaperclipPluginManifestV1 = {
   id: "branchbrace.paperclip-questions",
@@ -9,7 +10,7 @@ const manifest: PaperclipPluginManifestV1 = {
   version: pkg.version,
   displayName: "Questions",
   description:
-    "Page Questions : uniquement les cartes destinées à l'humain (questions, confirmations, verdicts), groupées par projet, réponse en ligne sans ouvrir la tâche, et mise en pause.",
+    "Pages Questions (cartes destinées à l'humain) et Tâches bloquées, accessibles depuis la barre supérieure Paperclip.",
   author: "BranchBrace",
   categories: ["ui"],
   capabilities: ["ui.page.register", "ui.sidebar.register", "ui.action.register"],
@@ -27,6 +28,13 @@ const manifest: PaperclipPluginManifestV1 = {
         routePath: PAGE_ROUTE,
       },
       {
+        type: "page",
+        id: "blocked-issues-page",
+        displayName: "Tâches bloquées",
+        exportName: "BlockedIssuesPage",
+        routePath: BLOCKED_ISSUES_ROUTE,
+      },
+      {
         type: "sidebar",
         id: "questions-sidebar-link",
         displayName: "Questions",
@@ -41,6 +49,13 @@ const manifest: PaperclipPluginManifestV1 = {
         displayName: "Questions",
         exportName: "QuestionsToolbarButton",
         order: 10,
+      },
+      {
+        type: "globalToolbarButton",
+        id: "blocked-issues-toolbar-button",
+        displayName: "Tâches bloquées",
+        exportName: "BlockedIssuesToolbarButton",
+        order: 11,
       },
     ],
   },

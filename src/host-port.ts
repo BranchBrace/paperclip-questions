@@ -25,6 +25,14 @@ export interface DocumentTarget {
   key: string;
 }
 
+/** Raw shape of one `/issues?status=blocked` item ; normalised to `BlockedIssue` in questions.ts. */
+export interface BlockedIssueWire {
+  id: string;
+  identifier?: string | null;
+  title?: string | null;
+  status?: string | null;
+}
+
 export type AnswerVerdictValue = "approve" | "reject" | "defer";
 
 /** What to send for one card's answer; built by answers.ts, serialised only here. */
@@ -48,6 +56,7 @@ export type AnswerAction =
 
 export interface HostPort {
   listAttentionCards(companyId: string, signal?: AbortSignal): Promise<AttentionItem[]>;
+  listBlockedIssues(companyId: string, signal?: AbortSignal): Promise<BlockedIssueWire[]>;
   readInteractions(issueId: string, signal?: AbortSignal): Promise<Interaction[]>;
   snoozeCard(companyId: string, card: SnoozeTarget, until: Date, signal?: AbortSignal): Promise<void>;
   wakeCard(companyId: string, card: WakeTarget, signal?: AbortSignal): Promise<void>;
@@ -73,6 +82,15 @@ function enc(value: string): string {
 
 function attentionRequest(companyId: string): WireRequest {
   return { method: "GET", path: `/api/companies/${enc(companyId)}/attention?all=true&includeDismissed=true` };
+}
+
+const BLOCKED_ISSUES_PAGE_SIZE = 200;
+
+function blockedIssuesRequest(companyId: string, offset: number): WireRequest {
+  return {
+    method: "GET",
+    path: `/api/companies/${enc(companyId)}/issues?status=blocked&limit=${BLOCKED_ISSUES_PAGE_SIZE}&offset=${offset}`,
+  };
 }
 
 function interactionsRequest(issueId: string): WireRequest {
@@ -186,6 +204,18 @@ export function createHostPort(fetchLike: HostFetch): HostPort {
     async listAttentionCards(companyId, signal) {
       const data = await send<AttentionItem[] | { items?: AttentionItem[] }>(attentionRequest(companyId), signal);
       return asList(data);
+    },
+    async listBlockedIssues(companyId, signal) {
+      const all: BlockedIssueWire[] = [];
+      for (let offset = 0; ; offset += BLOCKED_ISSUES_PAGE_SIZE) {
+        const data = await send<BlockedIssueWire[] | { items?: BlockedIssueWire[] }>(
+          blockedIssuesRequest(companyId, offset),
+          signal,
+        );
+        const page = asList(data);
+        all.push(...page);
+        if (page.length < BLOCKED_ISSUES_PAGE_SIZE) return all;
+      }
     },
     async readInteractions(issueId, signal) {
       const data = await send<Interaction[] | { items?: Interaction[] }>(interactionsRequest(issueId), signal);

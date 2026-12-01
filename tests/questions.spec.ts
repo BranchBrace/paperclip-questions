@@ -4,6 +4,7 @@ import {
   CARD_TYPES,
   cardTypeLabel,
   cardTypeTone,
+  collectBlockedIssues,
   collectCards,
   detectCardType,
   groupByProject,
@@ -63,9 +64,32 @@ describe("manifest", () => {
     expect(slots.find((s) => s.type === "page")?.routePath).toBe("questions");
     expect(slots.some((s) => s.type === "sidebar")).toBe(true);
     expect(slots.some((s) => s.type === "globalToolbarButton")).toBe(true);
+    expect(slots.find((s) => s.id === "blocked-issues-page")?.routePath).toBe("blocked");
+    expect(slots.find((s) => s.id === "blocked-issues-toolbar-button")?.order).toBe(11);
     expect(manifest.capabilities).toEqual(
       expect.arrayContaining(["ui.page.register", "ui.sidebar.register", "ui.action.register"]),
     );
+  });
+});
+
+describe("tâches bloquées : normalisation", () => {
+  it("ne garde que les issues bloquées et évite les doublons", () => {
+    expect(
+      collectBlockedIssues([
+        { id: "b1", identifier: "MON-2", title: "Attente", status: "blocked" },
+        { id: "t1", identifier: "MON-3", title: "En cours", status: "in_progress" },
+        { id: "b1", identifier: "MON-2", title: "Attente", status: "blocked" },
+      ]),
+    ).toEqual([{ id: "b1", identifier: "MON-2", title: "Attente" }]);
+  });
+
+  it("retombe sur l'identifiant ou l'id quand le titre est vide", () => {
+    expect(collectBlockedIssues([{ id: "b1", identifier: "MON-2", title: "  ", status: "blocked" }])).toEqual([
+      { id: "b1", identifier: "MON-2", title: "MON-2" },
+    ]);
+    expect(collectBlockedIssues([{ id: "b1", identifier: null, title: "", status: "blocked" }])).toEqual([
+      { id: "b1", identifier: null, title: "b1" },
+    ]);
   });
 });
 

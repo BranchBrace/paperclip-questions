@@ -14,6 +14,7 @@ import {
   CheckCheck,
   ChevronDown,
   ChevronRight,
+  CircleAlert,
   ExternalLink,
   FileText,
   MessageCircleQuestion,
@@ -24,10 +25,12 @@ import {
 import {
   cardTypeLabel,
   cardTypeTone,
+  collectBlockedIssues,
   formatAge,
   formatUntil,
   NO_PROJECT_LABEL,
   snoozePresets,
+  type BlockedIssue,
   type CardType,
   type ProjectGroup,
   type QuestionCard,
@@ -1011,6 +1014,113 @@ export function QuestionsToolbarButton({ context }: { context: PluginHostContext
         <MessageCircleQuestion size={15} aria-hidden="true" />
         <span className="pq-tb-label">Questions</span>
         {count > 0 ? <span className="pq-tb-n">{count}</span> : null}
+      </a>
+    </>
+  );
+}
+
+// --- Tâches bloquées --------------------------------------------------------
+
+const BLOCKED_REFRESH_MS = 60_000;
+
+export function BlockedIssuesPage({ context }: PluginPageProps) {
+  const companyId = context.companyId;
+  const nav = useHostNavigation();
+  const [issues, setIssues] = useState<BlockedIssue[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    if (!companyId) {
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    void hostPort
+      .listBlockedIssues(companyId, controller.signal)
+      .then((items) => setIssues(collectBlockedIssues(items)))
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [companyId, tick]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setTick((current) => current + 1), BLOCKED_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  if (!companyId) return <div className="pq-page">Aucune company active.</div>;
+
+  return (
+    <div className="pq-page" data-testid="paperclip-blocked-issues-page">
+      <style>{CSS}</style>
+      <div className="pq-head">
+        <h1>
+          <CircleAlert size={20} aria-hidden="true" /> Tâches bloquées
+          <span className="pq-count" aria-label={`${issues.length} tâches bloquées`}>
+            {issues.length}
+          </span>
+        </h1>
+        <div className="pq-tools">
+          <button type="button" className="pq-btn" onClick={() => setTick((current) => current + 1)} disabled={loading}>
+            <RefreshCw size={14} aria-hidden="true" /> Actualiser
+          </button>
+        </div>
+      </div>
+      <p className="pq-sub">
+        Issues bloquées de la company active. Ouvre une tâche pour consulter son blocage et sa chaîne de dépendances.
+      </p>
+      {error ? <div className="pq-error">Lecture impossible : {error}</div> : null}
+      {loading && issues.length === 0 ? (
+        <div className="pq-empty" role="status">
+          Chargement…
+        </div>
+      ) : null}
+      {!loading && !error && issues.length === 0 ? <div className="pq-empty">Aucune tâche bloquée.</div> : null}
+      {issues.length > 0 ? (
+        <ul className="pq-list pq-blocked-list" aria-label="Liste des tâches bloquées">
+          {issues.map((issue) => (
+            <li className="pq-card" key={issue.id}>
+              <a
+                {...nav.linkProps(`/issues/${encodeURIComponent(issue.identifier ?? issue.id)}`)}
+                className="pq-blocked-link"
+              >
+                <span className="pq-blocked-id">{issue.identifier ?? issue.id}</span>
+                <span>{issue.title}</span>
+                <span className="pq-blocked-status">Bloquée</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <style>{`.pq-blocked-list{margin:0;padding:0;list-style:none}.pq-blocked-link{display:flex;align-items:center;gap:12px;width:100%;color:inherit;text-decoration:none}.pq-blocked-link:hover .pq-blocked-id{text-decoration:underline}.pq-blocked-id{font-family:monospace;font-size:12px;color:var(--muted-foreground,${NEUTRAL});white-space:nowrap}.pq-blocked-status{margin-left:auto;color:var(--destructive,#dc2626);font-size:12px;font-weight:600;white-space:nowrap}`}</style>
+    </div>
+  );
+}
+
+export function BlockedIssuesToolbarButton({}: { context: PluginHostContext }) {
+  const nav = useHostNavigation();
+  const location = useHostLocation();
+  const active = /\/blocked\/?$/.test(location.pathname);
+  return (
+    <>
+      <style>{TOOLBAR_CSS}</style>
+      <a
+        {...nav.linkProps("/blocked")}
+        className="pq-tb"
+        aria-current={active ? "page" : undefined}
+        aria-label="Tâches bloquées"
+        title="Lister les tâches bloquées"
+      >
+        <CircleAlert size={15} aria-hidden="true" />
+        <span className="pq-tb-label">Bloquées</span>
       </a>
     </>
   );

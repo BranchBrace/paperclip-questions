@@ -27,6 +27,27 @@ describe("host port : forme des requêtes", () => {
     expect(items).toEqual([{ sourceKind: "x" }]);
   });
 
+  it("liste les tâches bloquées, paginées par 200", async () => {
+    const firstPage = Array.from({ length: 200 }, (_, index) => ({ id: `b${index}`, status: "blocked" }));
+    const { fetch, calls } = createMemoryFetch((request) =>
+      request.path.includes("offset=200")
+        ? { body: { items: [{ id: "b-final", status: "blocked" }] } }
+        : { body: { items: firstPage } },
+    );
+    const port = createHostPort(fetch);
+    const items = await port.listBlockedIssues(COMPANY);
+    expect(calls[0]).toMatchObject({
+      method: "GET",
+      path: "/api/companies/company-1/issues?status=blocked&limit=200&offset=0",
+    });
+    expect(calls[1]).toMatchObject({
+      method: "GET",
+      path: "/api/companies/company-1/issues?status=blocked&limit=200&offset=200",
+    });
+    expect(items).toHaveLength(201);
+    expect(items[200]).toEqual({ id: "b-final", status: "blocked" });
+  });
+
   it("lit les interactions d'une tâche", async () => {
     const { fetch, calls } = createMemoryFetch(() => ({ body: [{ id: "i1" }] }));
     const port = createHostPort(fetch);
