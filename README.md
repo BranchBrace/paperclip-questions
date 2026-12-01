@@ -1,13 +1,14 @@
 # Paperclip Questions
 
-A [Paperclip](https://github.com/paperclipai/paperclip) plugin that adds a **Questions** page: only the cards waiting for a human answer, grouped by project, **answered inline** without opening the issue, and snoozable.
+A [Paperclip](https://github.com/paperclipai/paperclip) plugin that adds a **Questions** page: only the cards waiting for a human answer, grouped by project, **answered inline** without opening the issue, and snoozable. A second **Blocked tasks** page lists the active company's blocked issues.
 
 The interface is in French.
 
 ## What it shows
 
 - **Shown**: pending interactions `ask_user_questions` (Question), `request_confirmation` / `request_checkbox_confirmation` (Confirmation, or Plan review when the card carries a plan) and `request_item_verdicts` (Verdicts).
-- **Never shown**: blocked chains (`blocker_attention`), failed runs (`failed_run`), `recovery_action`, plain issues, and any other Inbox source. The filter lives in `src/questions.ts` (`toCard`) and is tested.
+- **Never shown on the Questions page**: blocked chains (`blocker_attention`), failed runs (`failed_run`), `recovery_action`, plain issues, and any other Inbox source. The filter lives in `src/questions.ts` (`toCard`) and is tested.
+- **Blocked tasks**: a dedicated `/blocked` page, reachable from the "Blocked" button next to "Questions" in the top bar, lists the active company's `status=blocked` issues (`GET /api/companies/:id/issues?status=blocked`, paginated) and links each one to its Paperclip issue page.
 - **Groups**: one group per project, with the project's colour and icon; cards without a project go last.
 - **Card**: kind, title, the agent's summary (Markdown), source issue, author agent, age, and the answer form. A small "see the issue" link stays for context, never required to answer.
 
@@ -28,13 +29,13 @@ Payloads come from `GET /api/issues/:issueId/interactions`.
 
 ## Where it appears
 
-- Page: `/<COMPANY_PREFIX>/questions`.
-- A "Questions" button with a counter in Paperclip's top bar (`globalToolbarButton` slot), on every page.
+- Pages: `/<COMPANY_PREFIX>/questions` and `/<COMPANY_PREFIX>/blocked`.
+- A "Questions" button with a counter, and a "Blocked" button, both in Paperclip's top bar (`globalToolbarButton` slots), on every page.
 - A `sidebar` slot is declared too; the simplified sidebar of Paperclip 2026.1117 does not render it.
 
 ## How it works
 
-The UI reads the host API from the same origin (`GET /api/companies/:id/attention?all=true&includeDismissed=true`) with the browser session. The worker only answers the health check: it cannot reach the local API (the SSRF filter of `ctx.http` blocks private addresses). The plugin follows the company currently selected in the UI.
+The UI reads the host API from the same origin (`GET /api/companies/:id/attention?...` for questions, `GET /api/companies/:id/issues?status=blocked` for the blocked list) with the browser session, through the single host port (`src/host-port.ts`). The worker only answers the health check: it cannot reach the local API (the SSRF filter of `ctx.http` blocks private addresses). The plugin follows the company currently selected in the UI.
 
 The page, the top-bar button and the sidebar link all read the same question queue (`src/question-queue.ts`, a module-level singleton created once per plugin load): one visibility rule, one badge count, one refresh cadence shared by every surface — see `GLOSSARY.md`.
 
