@@ -1,3 +1,10 @@
+# [0.5.0-rc.2](https://github.com/BranchBrace/paperclip-questions/compare/v0.5.0-rc.1...v0.5.0-rc.2) (2026-12-01)
+
+
+### Features
+
+* add blocked tasks page and toolbar button (MON-1005) ([#7](https://github.com/BranchBrace/paperclip-questions/issues/7)) ([34d4ebc](https://github.com/BranchBrace/paperclip-questions/commit/34d4ebc603087093691f5d6cffac2e5bd4d47149))
+
 # [0.5.0-rc.1](https://github.com/BranchBrace/paperclip-questions/compare/v0.4.1-rc.2...v0.5.0-rc.1) (2026-11-29)
 
 
